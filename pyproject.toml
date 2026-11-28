@@ -1,0 +1,29 @@
+[project]
+name = "PROJECT_NAME"
+version = "0.1.0"
+description = "Local, open-source pump.fun launcher: direct create, dry-run first, keys never leave your machine."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "solders==0.27.1",
+  "requests==2.34.2",
+  "base58==2.1.1",
+  "fastapi==0.128.8",
+  "uvicorn==0.40.0",
+  "websockets==16.0",
+]
+
+[project.optional-dependencies]
+names = ["anthropic==2.6.0"]
+dev = ["pytest==9.1.1", "httpx==0.28.1"]
+
+[tool.setuptools]
+packages = ["launcher", "radar", "autosell", "web"]
+
+[tool.setuptools.package-data]
+launcher = ["idl/*.json"]
+web = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

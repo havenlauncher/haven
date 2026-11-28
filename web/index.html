@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__APP_NAME__</title>
+<style>
+:root{--bg:#0b0d10;--panel:#12151a;--line:#232830;--txt:#d7dce3;--dim:#7d8693;--acc:#5ee1a0;--warn:#f2c14e;--bad:#ff6b6b;--blue:#7cb7ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+header{display:flex;gap:14px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{color:var(--acc);letter-spacing:.08em}
+.pill{color:var(--dim);font-size:12px}
+.pill i{font-style:normal;color:var(--txt)}
+main{padding:10px 14px;display:grid;gap:10px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px}
+h2{margin:0 0 8px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.12em;font-weight:600}
+input,textarea,select{width:100%;background:#0d1014;border:1px solid var(--line);color:var(--txt);border-radius:4px;padding:5px 7px;font:inherit}
+textarea{resize:vertical}
+input:focus,textarea:focus,select:focus{outline:1px solid var(--blue)}
+button{background:#1b2028;border:1px solid #2e3540;color:var(--txt);padding:5px 10px;border-radius:4px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--blue)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.go{background:#0f3a26;border-color:#1f7a4f;color:var(--acc);font-weight:700}
+button.launch{background:#4a1111;border-color:#a33;color:#ffb3b3;font-weight:700;width:100%;padding:8px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.row>.shrink{flex:0 0 auto}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media (max-width:1100px){.grid3{grid-template-columns:1fr}}
+label{display:block;color:var(--dim);font-size:11px;margin:6px 0 2px}
+.sugg{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px}
+.sug{border:1px solid var(--line);border-radius:4px;padding:6px;cursor:default}
+.sug .t{color:var(--acc);font-weight:700}
+.sug .d{color:var(--dim);font-size:12px;margin:2px 0 4px}
+.sug button{padding:2px 7px;font-size:11px}
+.imgs{display:flex;gap:6px;flex-wrap:wrap}
+.imgs figure{margin:0;width:92px;text-align:center;font-size:10px;color:var(--dim)}
+.imgs img{width:92px;height:92px;object-fit:cover;border:1px solid var(--line);border-radius:4px;display:block}
+.imgs .btns{display:flex;gap:2px;margin-top:2px}
+.imgs .btns button{flex:1;padding:1px 0;font-size:10px}
+.var{border-top:2px solid var(--line)}
+.var.A{border-top-color:#5ee1a0}.var.B{border-top-color:#7cb7ff}.var.C{border-top-color:#f2c14e}
+.prev{display:flex;gap:8px;align-items:flex-start}
+.prev img{width:84px;height:84px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#0d1014}
+.sim{margin-top:8px;border:1px solid var(--line);border-radius:4px;padding:6px;font-size:12px;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.ok{color:var(--acc)}.bad{color:var(--bad)}.warn{color:var(--warn)}.dim{color:var(--dim)}
+details summary{cursor:pointer;color:var(--dim)}
+a{color:var(--blue)}
+.small{font-size:11px}
+.chk{display:flex;gap:6px;align-items:center;color:var(--dim)}
+.chk input{width:auto}
+</style>
+</head>
+<body>
+<header>
+  <b>__APP_NAME__</b>
+  <span class="pill">pump.fun create_v2 · direct · keys stay on this machine · one coin per click</span>
+  <span class="pill" id="cfgPill"></span>
+  <span class="pill" id="grindPill"></span>
+</header>
+<main>
+<section>
+  <h2>1 · Narrative</h2>
+  <div class="row">
+    <input id="tweet" placeholder="public post URL (x.com/…/status/…), optional">
+    <button class="go shrink" id="prepBtn">Prepare</button>
+  </div>
+  <label>or / plus narrative text</label>
+  <textarea id="text" rows="2" placeholder="what happened"></textarea>
+  <label>extra image URLs (one per line, optional)</label>
+  <textarea id="imgurls" rows="1"></textarea>
+  <div id="prepMsg" class="small dim" style="margin-top:6px"></div>
+</section>
+
+<section id="suggSec" hidden>
+  <h2>2 · Suggestions <span id="engine" class="dim"></span></h2>
+  <div class="sugg" id="sugg"></div>
+  <h2 style="margin-top:10px">Images found in the post (only use artwork you have the right to use)</h2>
+  <div class="imgs" id="imgs"></div>
+  <div class="row small" style="margin-top:6px">
+    <span class="dim shrink">upload a local image into variant:</span>
+    <input type="file" id="file" accept="image/*" class="shrink">
+    <select id="fileTo" class="shrink"><option>A</option><option>B</option><option>C</option></select>
+  </div>
+</section>
+
+<section>
+  <h2>3 · Settings (apply to every launch)</h2>
+  <div class="row">
+    <div><label>priority fee (SOL, total)</label><input id="prio" type="number" step="0.00005" min="0"></div>
+    <div><label>compute unit limit</label><input id="cu" type="number" step="10000" min="150000"></div>
+    <div><label>metadata provider</label><select id="prov"><option value="pinata">pinata (needs PINATA_JWT)</option></select></div>
+    <div><label>vanity …pump mint</label><div class="chk"><input type="checkbox" id="vanity" checked> use pool <button id="grindBtn" class="shrink small">grind 3</button></div></div>
+  </div>
+  <div class="row">
+    <div><label>autosell after launch (optional, off)</label><div class="chk"><input type="checkbox" id="asOn"> sell this wallet's own dev buy</div></div>
+    <div><label>autosell delay (s)</label><input id="asDelay" type="number" step="0.5" min="0"></div>
+    <div><label>autosell slippage %</label><input id="asSlip" type="number" step="5" min="1" max="95"></div>
+    <div><label>autosell mode</label><select id="asDry"><option value="1">dry (simulate sell only)</option><option value="0">live (sends sell)</option></select></div>
+  </div>
+</section>
+
+<section>
+  <h2>4 · Variants — each from its own fresh wallet, each launch a separate click</h2>
+  <div class="row small" style="margin-bottom:8px">
+    <span class="dim" id="walletMsg"></span>
+    <button class="shrink" id="newWallet">new local wallet</button>
+  </div>
+  <div class="grid3" id="vars"></div>
+</section>
+
+<section>
+  <h2>Launch log</h2>
+  <div id="log" class="small dim">none yet</div>
+</section>
+</main>
+
+<script>
+const TOKEN = "__LAUNCH_TOKEN__";
+const SLOTS = ["A","B","C"];
+let CFG = null, WALLETS = [], PREP = null;
+const V = {A:{},B:{},C:{}};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function api(path, body, extraHeaders){
+  const opt = body ? {method:"POST", headers:{"Content-Type":"application/json", ...(extraHeaders||{})}, body:JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+function settings(){
+  return {priority_sol: parseFloat($("#prio").value)||0, cu_limit: parseInt($("#cu").value)||300000,
+          provider: $("#prov").value, use_vanity: $("#vanity").checked,
+          autosell: {enabled: $("#asOn").checked, delay: parseFloat($("#asDelay").value)||0,
+                     slippage: parseFloat($("#asSlip").value)||30, dry: $("#asDry").value==="1"}};
+}
+
+function walletOptions(sel){
+  return WALLETS.map(w => {
+    const fresh = w.launched_here ? " · LAUNCHED" : (w.tx_count==null ? "" : (w.tx_count<=2 ? " · fresh" : ` · ${w.tx_count}tx`));
+    const tag = w.label ? ` · ${esc(String(w.label).slice(0,14))}` : "";
+    return `<option value="${w.id}" ${w.id==sel?"selected":""}>#${w.id} ${w.pubkey.slice(0,6)}… ${w.sol.toFixed(4)} SOL${fresh}${tag}</option>`;
+  }).join("");
+}
+
+function defaultWallet(slot){
+  const taken = SLOTS.filter(s=>s!==slot).map(s=>V[s].wallet);
+  const ok = WALLETS.filter(w => !w.launched_here && !taken.includes(w.id));
+  ok.sort((a,b)=> (b.sol - a.sol) || ((a.tx_count??0)-(b.tx_count??0)));
+  return (ok[0]||WALLETS[0]||{}).id;
+}
+
+function renderVars(){
+  $("#vars").innerHTML = SLOTS.map(s => {
+    const v = V[s];
+    return `<div class="var ${s}" data-s="${s}">
+      <div class="prev"><img id="img${s}" src="${esc(v.image||"")}" alt="">
+        <div style="flex:1"><label>name (≤32)</label><input data-k="name" value="${esc(v.name||"")}">
+        <label>ticker</label><input data-k="ticker" value="${esc(v.ticker||"")}"></div></div>
+      <label>description</label><textarea data-k="description" rows="3">${esc(v.description||"")}</textarea>
+      <label>image URL</label><input data-k="image" value="${esc((v.image||"").startsWith("data:")?"(uploaded file)":(v.image||""))}">
+      <div class="row"><div><label>twitter / X link</label><input data-k="twitter" value="${esc(v.twitter||"")}"></div>
+        <div><label>telegram</label><input data-k="telegram" value="${esc(v.telegram||"")}"></div></div>
+      <label>website</label><input data-k="website" value="${esc(v.website||"")}">
+      <label>metadataUri (upload, or paste one)</label>
+      <div class="row"><input data-k="metadata_uri" value="${esc(v.metadata_uri||"")}"><button class="shrink" data-act="meta">upload</button></div>
+      <div class="row"><div><label>dev wallet</label><select data-k="wallet">${walletOptions(v.wallet)}</select></div>
+        <div class="shrink" style="width:110px"><label>dev buy SOL</label><input data-k="dev_buy" type="number" step="0.01" min="0" value="${v.dev_buy??0}"></div></div>
+      <div class="row" style="margin-top:8px"><button data-act="sim">Simulate</button></div>
+      <div class="sim" id="sim${s}" ${v.simHtml?"":"hidden"}>${v.simHtml||""}</div>
+      <div style="margin-top:8px"><button class="launch" data-act="launch" ${launchReady(s)?"":"disabled"}>LAUNCH ${s}</button>
+      <div class="small dim" id="why${s}">${esc(launchWhy(s))}</div></div>
+    </div>`;
+  }).join("");
+}
+
+function launchWhy(s){
+  const v = V[s];
+  if (v.launched) return "launched: " + v.launched;
+  if (v.wallet == null) return "create a local wallet first";
+  if (!v.sim) return "simulate first";
+  if (!v.sim.ok) return "simulation failed";
+  if (v.sim.simulated_payer !== "dev wallet") return "dev wallet unfunded (sim used a proxy payer)";
+  if (!v.metadata_uri) return "needs a metadataUri";
+  if (v.simKey !== simKey(s)) return "inputs changed since last simulate";
+  return "ready · one click = one coin from this wallet";
+}
+function launchReady(s){ return launchWhy(s).startsWith("ready"); }
+function simKey(s){ const v=V[s]; return JSON.stringify([v.name,v.ticker,v.metadata_uri,v.wallet,v.dev_buy,settings().priority_sol,settings().cu_limit]); }
+
+$("#vars").addEventListener("input", e => {
+  const box = e.target.closest(".var"); if (!box) return;
+  const s = box.dataset.s, k = e.target.dataset.k; if (!k) return;
+  let val = e.target.value;
+  if (k==="wallet") val = parseInt(val);
+  if (k==="dev_buy") val = parseFloat(val)||0;
+  if (k==="image" && val==="(uploaded file)") return;
+  V[s][k] = val;
+  if (k==="image") $("#img"+s).src = val;
+  $("#why"+s).textContent = launchWhy(s);
+  box.querySelector("[data-act=launch]").disabled = !launchReady(s);
+});
+
+$("#vars").addEventListener("click", async e => {
+  const act = e.target.dataset.act; if (!act) return;
+  const s = e.target.closest(".var").dataset.s, v = V[s], btn = e.target;
+  const variant = {name:v.name, ticker:v.ticker, description:v.description, image:v.image, twitter:v.twitter,
+                   telegram:v.telegram, website:v.website, metadata_uri:v.metadata_uri};
+  btn.disabled = true;
+  try {
+    if (act==="meta"){
+      const r = await api("/metadata", {variant, provider: settings().provider});
+      if (r.ok){ v.metadata_uri = r.metadataUri; renderVars(); } else alert(r.error);
+    }
+    if (act==="sim"){
+      $("#sim"+s).hidden = false; $("#sim"+s).textContent = "building + simulateTransaction…";
+      const r = await api("/simulate", {variant, wallet_index: v.wallet, dev_buy_sol: v.dev_buy||0, ...settings()});
+      if (!r.ok){ v.sim = null; v.simHtml = `<span class="bad">${esc(r.error)}</span>`; }
+      else {
+        const x = r.sim; v.sim = x; v.simKey = simKey(s);
+        const tail = (x.logs||[]).filter(l=>/rror|failed|Instruction: (CreateV2|BuyV2)/.test(l)).slice(-6).join("\n");
+        v.simHtml = `<b class="${x.ok?"ok":"bad"}">${x.ok?"SIM OK":"SIM FAIL "+esc(JSON.stringify(x.err))}</b> · ${x.units} CU · tx v${x.tx_version} ${x.tx_bytes} B
+payer: ${esc(x.simulated_payer)} · wallet ${x.wallet_sol.toFixed(4)} SOL
+est. cost ${x.est_cost_sol==null?"?":x.est_cost_sol.toFixed(6)} SOL (rent+fees${x.dev_buy?"+dev buy":""}) · need ≈ ${x.est_need_sol} SOL
+priority ${x.priority_fee_sol} SOL · base ${x.base_fee_sol} SOL
+${x.dev_buy?`dev buy ${x.dev_buy.ui_tokens.toLocaleString()} tokens (${x.dev_buy.pct_supply}% supply) max ${x.dev_buy.max_sol_cost} SOL\n`:""}ixs: ${esc(x.instructions.join(" → "))}
+${esc(x.mint_note)}
+${(x.warnings||[]).map(w=>`<span class="warn">! ${esc(w)}</span>`).join("\n")}
+${tail?`<span class="dim">${esc(tail)}</span>`:""}
+<details><summary>all ${x.logs.length} logs</summary>${esc(x.logs.join("\n"))}</details>`;
+      }
+      renderVars();
+    }
+    if (act==="launch"){
+      if (!launchReady(s)) return;
+      const w = WALLETS.find(w=>w.id===v.wallet);
+      if (!w) return;
+      const as = settings().autosell;
+      const msg = `LAUNCH ${v.name} ($${v.ticker})\nfrom wallet #${w.id} ${w.pubkey}\ndev buy ${v.dev_buy||0} SOL\nautosell: ${as.enabled?(as.dry?"DRY ":"LIVE ")+as.delay+"s":"off"}\n\nThis sends a real mainnet transaction. Type LAUNCH to confirm.`;
+      if (prompt(msg) !== "LAUNCH") return;
+      const r = await api("/launch", {confirm:"LAUNCH", variant, wallet_index: v.wallet, dev_buy_sol: v.dev_buy||0, ...settings()}, {"X-Launch-Token": TOKEN});
+      if (r.ok){ v.launched = `${r.mint} · ${r.pump_url}`; alert("LAUNCHED\n"+r.pump_url); }
+      else alert("Launch failed: " + r.error);
+      await loadWallets(); renderVars(); loadLog();
+    }
+  } finally { btn.disabled = false; if (act!=="launch") { const b=document.querySelector(`.var.${s} [data-act=launch]`); if(b) b.disabled=!launchReady(s);} }
+});
+
+function renderPrep(){
+  $("#suggSec").hidden = false;
+  $("#engine").textContent = "· " + PREP.engine;
+  $("#sugg").innerHTML = PREP.suggestions.map((x,i) => `<div class="sug"><div class="t">${esc(x.name)} <span class="dim">$${esc(x.ticker)}</span></div>
+    <div class="d">${esc(x.description)}</div>${SLOTS.map(s=>`<button data-i="${i}" data-s="${s}">→ ${s}</button>`).join(" ")}</div>`).join("");
+  $("#imgs").innerHTML = PREP.images.map((im,i) => `<figure><img src="${esc(im.url)}" loading="lazy" referrerpolicy="no-referrer">${esc(im.source)}
+    <div class="btns">${SLOTS.map(s=>`<button data-img="${i}" data-s="${s}">${s}</button>`).join("")}</div></figure>`).join("") || '<span class="dim">no images found; paste a URL or upload</span>';
+}
+$("#sugg").addEventListener("click", e => {
+  const i = e.target.dataset.i, s = e.target.dataset.s; if (i==null) return;
+  Object.assign(V[s], PREP.suggestions[i]); V[s].metadata_uri = ""; renderVars();
+});
+$("#imgs").addEventListener("click", e => {
+  const i = e.target.dataset.img, s = e.target.dataset.s; if (i==null) return;
+  V[s].image = PREP.images[i].url; V[s].metadata_uri = ""; renderVars();
+});
+$("#file").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { const s=$("#fileTo").value; V[s].image = rd.result; V[s].metadata_uri=""; renderVars(); };
+  rd.readAsDataURL(f);
+});
+
+$("#prepBtn").onclick = async () => {
+  $("#prepMsg").textContent = "fetching post + suggestions…";
+  const images = $("#imgurls").value.split(/\s+/).filter(Boolean);
+  const r = await api("/prepare", {tweet_url: $("#tweet").value.trim() || null, text: $("#text").value, images});
+  if (!r.ok){ $("#prepMsg").innerHTML = `<span class="bad">${esc(r.error)}</span>`; return; }
+  PREP = r;
+  $("#prepMsg").innerHTML = (r.tweet?`@${esc(r.tweet.author)}: ${esc(r.tweet.text.slice(0,200))}`:"") + (r.warnings||[]).map(w=>`<div class="warn">! ${esc(w)}</div>`).join("");
+  SLOTS.forEach((s,i) => {
+    const sg = r.suggestions[i] || r.suggestions[0];
+    const img = (r.images[i] || r.images[0] || {}).url || "";
+    Object.assign(V[s], sg, {image: img, twitter: r.links.twitter, metadata_uri: "", sim: null, simHtml: "", launched: null});
+  });
+  renderPrep(); renderVars();
+};
+
+async function loadWallets(history=1){
+  const r = await api("/wallets?history="+history);
+  if (r.ok){ WALLETS = r.wallets; SLOTS.forEach(s => { if (V[s].wallet==null) V[s].wallet = defaultWallet(s); }); }
+  $("#walletMsg").textContent = r.ok ? (WALLETS.length ? `${WALLETS.length} local wallet(s). Keys stay in the local wallet file; this page only ever sees public keys.` : "no local wallets yet") : ("wallets: " + r.error);
+}
+$("#newWallet").onclick = async () => {
+  const r = await api("/wallets/new", {label: ""}, {"X-Launch-Token": TOKEN});
+  if (!r.ok) { alert(r.error); return; }
+  await loadWallets(0); renderVars();
+};
+async function loadLog(){
+  const r = await api("/launches");
+  const rows = (r.rows||[]).slice().reverse();
+  $("#log").innerHTML = rows.length ? rows.map(x => x.event==="launch"
+    ? `<div>${new Date(x.t*1000).toLocaleTimeString()} <span class="${x.ok?"ok":"bad"}">${x.ok?"LAUNCHED":"FAILED"}</span> ${esc(x.name)} $${esc(x.ticker)} · wallet #${x.wallet_id} · <a href="https://pump.fun/coin/${x.mint}" target="_blank">${x.mint.slice(0,8)}…</a> · <a href="https://solscan.io/tx/${x.sig}" target="_blank">tx</a>${x.error?" · "+esc(x.error):""}</div>`
+    : `<div>${new Date(x.t*1000).toLocaleTimeString()} autosell ${esc(x.result)} ${x.mint?x.mint.slice(0,8)+"…":""} ${x.sig?`<a href="https://solscan.io/tx/${x.sig}" target="_blank">tx</a>`:""}</div>`).join("") : "none yet";
+}
+async function pollGrind(){
+  const g = await api("/grind");
+  $("#grindPill").innerHTML = `mint pool <i>${g.pool}</i> …${esc(g.suffix)}${g.running?` · grinding ${g.found_this_run}/${g.target}`:""}`;
+  $("#grindBtn").textContent = g.running ? "stop" : "grind 3";
+}
+$("#grindBtn").onclick = async () => { const g = await api("/grind"); await api("/grind", g.running?{stop:true}:{n:3}); pollGrind(); };
+
+(async () => {
+  CFG = await api("/config");
+  const d = CFG.defaults;
+  $("#prio").value = d.priority_sol; $("#cu").value = d.cu_limit;
+  $("#asDelay").value = d.autosell.delay; $("#asSlip").value = d.autosell.slippage;
+  $("#asDry").value = d.autosell.dry ? "1" : "0";
+  $("#cfgPill").innerHTML = `rpc <i>${esc(CFG.rpc)}</i> · names <i>${CFG.model_names?esc(CFG.model):"heuristic"}</i> · pinata <i>${CFG.pinata?"on":"off"}</i> · max dev buy <i>${CFG.max_dev_buy}</i> · fee hook <i>${CFG.fee_hook?"ON":"off"}</i>`;
+  await loadWallets(1); renderVars(); loadLog(); pollGrind(); setInterval(pollGrind, 4000);
+})();
+</script>
+</body>
+</html>

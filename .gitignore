@@ -1,0 +1,31 @@
+# --- secrets and local state: never commit ---
+.env
+.env.*
+!.env.example
+.local/
+*.keypair
+*keypair*.json
+wallets.json
+mint_pool.json
+secrets.json
+*_keys.json
+*key*.txt
+launches.jsonl
+*.jsonl
+cache/
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# --- editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

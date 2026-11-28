@@ -1,0 +1,2 @@
+# Only needed for model-written name suggestions (ANTHROPIC_API_KEY). The heuristic works without it.
+anthropic==2.6.0
