@@ -13,7 +13,10 @@ Safety model:
     only with the page token, a same-origin request and a typed confirmation in the body ("CLAIM",
     "CLOSE", or for a sweep the full destination address typed a second time);
   - private keys are read from the local wallet file only inside the confirmed launch path and are
-    never logged, printed or returned by any endpoint.
+    never logged, printed or returned by any endpoint;
+  - the Feed panel reads the local feeds endpoint (feeds/server.py, loopback, its own origin check).
+    It is started with the page only when a feed source is configured. "Launch from post" only
+    prefills a variant: the upload, the simulation and the typed LAUNCH are the same as by hand.
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import feeds
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -33,6 +37,7 @@ from solders.keypair import Keypair
 from launcher import config, create, grind, meta, ops, quotes, suggest, wallets
 from launcher import feetools as F
 from launcher import pumptx as T
+from radar import samepost
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = config.PORT
@@ -89,6 +94,62 @@ def wallet_view(history: bool) -> list[dict]:
     return rows
 
 
+# ---- feeds: the local feed endpoint runs next to the page when a source is configured -------------
+FEED: dict = {"server": None, "runner": None, "settings": None, "watchlist": None, "error": ""}
+_feed_lock = threading.Lock()
+
+
+def feed_sources(settings, watchlist) -> list[str]:
+    """Feed sources the user has set up: credentials in .env, RSS feeds in the watchlist, or a webhook secret."""
+    out = []
+    if settings.x_bearer_token:
+        out.append("x")
+    if settings.telegram_bot_token:
+        out.append("telegram")
+    if settings.telegram_api_id and settings.telegram_api_hash:
+        out.append("telegram_user")
+    if watchlist.section("rss").get("feeds"):
+        out.append("rss")
+    if settings.webhook_secret:
+        out.append("webhook")
+    return out
+
+
+def start_feeds(force: bool = False) -> dict:
+    """Start the feed hub, its sources and the local endpoint. Without `force` this does nothing
+    unless a source is configured, so a plain install opens no second port."""
+    with _feed_lock:
+        if FEED["server"] is None:
+            FEED["error"] = ""
+            try:
+                hub, runner, watchlist, settings = feeds.create()
+                FEED.update(settings=settings, watchlist=watchlist)
+                if force or feed_sources(settings, watchlist):
+                    server = feeds.FeedServer(hub, settings, watchlist, runner, same_post=samepost.lookup)
+                    runner.start()
+                    server.start()
+                    FEED.update(server=server, runner=runner)
+            except Exception as e:  # noqa: BLE001  a bad watchlist or a busy port must not stop the launcher
+                FEED["error"] = config.redact(f"{type(e).__name__}: {e}", FEED["settings"].secrets() if FEED["settings"] else [])
+    return feed_view()
+
+
+def stop_feeds() -> None:
+    with _feed_lock:
+        if FEED["server"] is not None:
+            FEED["runner"].stop()
+            FEED["server"].stop()
+        FEED.update(server=None, runner=None)
+
+
+def feed_view() -> dict:
+    """What the page needs to find the feed endpoint. No credential values."""
+    st, wl, srv = FEED["settings"], FEED["watchlist"], FEED["server"]
+    return {"running": srv is not None, "port": srv.port if srv else None,
+            "configured": feed_sources(st, wl) if st and wl else [],
+            "watchlist_path": st.watchlist_path if st else "", "error": FEED["error"]}
+
+
 # ---- routes ------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -104,8 +165,19 @@ def get_config():
             "model_names": bool(os.environ.get("ANTHROPIC_API_KEY")), "model": suggest.MODEL,
             "pinata": meta.have_pinata(), "grind": grind.status(), "rpc": config.rpc_label(),
             "fee_hook": T.fees.settings()["enabled"], "block0_notice": create.BLOCK0_NOTICE,
+            "feeds": feed_view(),
             "pairs": [{"symbol": "SOL", "mint": T.s.WSOL, "source": "sol"}] + [
                 {"symbol": r["symbol"], "mint": r["mint"], "source": r["source"]} for r in quotes.snapshot()["mints"]]}
+
+
+@app.post("/feeds/start")
+async def feeds_start(req: Request):
+    """The "start the feed" button of the empty state: open the local feed endpoint with no source yet."""
+    if not _from_page(req):
+        return JSONResponse({"ok": False, "error": "only accepted from the local page"}, status_code=403)
+    view = start_feeds(force=True)
+    return JSONResponse({"ok": view["running"], "feeds": view, "error": view["error"]},
+                        status_code=200 if view["running"] else 500)
 
 
 @app.post("/quote/check")
@@ -356,13 +428,18 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m web", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--grind", type=int, default=0, help="pre-grind N vanity mints in the background")
+    ap.add_argument("--no-feeds", action="store_true", help="do not start the feed endpoint")
     a = ap.parse_args()
     if a.grind:
         grind.start(a.grind)
+    fv = feed_view() if a.no_feeds else start_feeds()
     print(f"{config.PROJECT_NAME} on http://127.0.0.1:{PORT}  (rpc: {config.rpc_label()}, "
           f"names: {'model' if os.environ.get('ANTHROPIC_API_KEY') else 'heuristic'}, "
-          f"pinata: {'on' if meta.have_pinata() else 'off'}, fee hook: {'ON' if T.fees.settings()['enabled'] else 'off'})",
+          f"pinata: {'on' if meta.have_pinata() else 'off'}, fee hook: {'ON' if T.fees.settings()['enabled'] else 'off'}, "
+          f"feed: {'on :' + str(fv['port']) + ' (' + ', '.join(fv['configured']) + ')' if fv['running'] else 'off'})",
           flush=True)
+    if fv["error"]:
+        print(f"feed not started: {fv['error']}", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
 
 

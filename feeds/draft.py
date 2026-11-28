@@ -7,75 +7,28 @@ send.
 The result has the same core keys as the launcher's `/prepare` response (engine, suggestions,
 images, links, narrative, warnings) so the web form can consume either one.
 
-TODO(integration): once feeds is wired into the launcher,
-  * replace `heuristic()` / `ticker_for()` here with launcher.suggest (and its optional
-    model-written names) instead of this stdlib-only copy of the idea;
-  * have web/ POST the chosen suggestion + image to the launcher's existing /metadata and
-    /simulate routes: a draft never skips the dry run;
-  * have radar fill `same_post_launches` (see attach_same_post_launches).
+Names come from launcher.suggest, the same suggester the Prepare button uses: a keyword heuristic
+with no network, or, only when ANTHROPIC_API_KEY is set, model-written options (the post text and
+up to two of its image URLs then go to the Anthropic API, exactly as with Prepare).
+
+The web page hands the chosen suggestion and image to the launcher's existing /metadata and
+/simulate routes: a draft never skips the dry run. Radar fills `same_post_launches` through
+attach_same_post_launches (see radar/samepost.py).
 """
 from __future__ import annotations
 
 import re
-from collections import Counter
+
+from launcher import suggest
+from launcher.suggest import NAME_MAX, TICKER_MAX, heuristic, ticker_for  # noqa: F401  (re-exported)
 
 from .models import Post, canonical_key, x_post_id
-
-NAME_MAX = 32
-TICKER_MAX = 13        # same rule as launcher/suggest.py: joined name if it fits, else initials
 
 RIGHTS_WARNING = (
     "These images come from the post itself. They belong to whoever made them or appears in them "
     "(the author, a photographer, a brand, a person pictured), not to you. Use one only if you have "
     "the right to. Using someone's artwork, name or likeness without permission, or passing a coin "
     "off as theirs, is on you.")
-
-_STOP = set("""a an the and or but if then so of to in on at by for with from up down out over under again
-further once here there when where why how all any both each few more most other some such no nor not only own
-same than too very can will just don should now is are was were be been being have has had having do does did
-doing i me my we our you your he him his she her it its they them their what which who whom this that these those
-am im it's i'm you're dont didnt cant wont isnt arent wasnt rt via amp new like get got one would could also
-about into after before because while really still even ever much many lot lots today tomorrow yesterday thing
-things gonna wanna going people said says say make made know think want need see look time year years day days
-breaking update news just""".split())
-
-
-def ticker_for(name: str) -> str:
-    clean = re.sub(r"[^A-Za-z0-9 ]", "", name).strip()
-    joined = clean.replace(" ", "").upper()
-    if len(joined) <= TICKER_MAX:
-        return joined
-    return "".join(w[0] for w in clean.split() if w).upper()[:TICKER_MAX]
-
-
-def heuristic(text: str, limit: int = 5, describe: str | None = None) -> list[dict]:
-    """Name/ticker/description options from the words of the post. No model, no network.
-    `describe` = the text the description is cut from (default: `text`)."""
-    t = re.sub(r"https?://\S+", " ", text or "")
-    cashtags = re.findall(r"\$([A-Za-z][A-Za-z0-9]{1,12})\b", t)
-    tags = re.findall(r"#(\w{3,})", t)
-    t2 = re.sub(r"[@#$]\w+", " ", t)
-    quoted = [q.strip() for q in re.findall(r"[\"“‘]([^\"”’]{3,30})[\"”’]", t2)]
-    caps = [c.strip() for c in re.findall(r"\b(?:[A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+){0,2})\b", t2)
-            if c.strip().lower() not in _STOP and len(c.strip()) > 2]
-    seq = re.findall(r"[A-Za-z][A-Za-z0-9']+", t2)
-    words = [w.lower() for w in seq if len(w) > 2 and w.lower() not in _STOP]
-    top = [w for w, _ in sorted(Counter(words).items(), key=lambda kv: (-kv[1], -len(kv[0])))]
-    bigrams = [f"{a} {b}" for a, b in zip(seq, seq[1:]) if a.lower() not in _STOP and b.lower() not in _STOP]
-    whole = re.sub(r"\s+", " ", t2).strip(" .!?:-")
-    whole_c = [whole] if 3 <= len(whole) <= NAME_MAX else []
-
-    pool: list[str] = []
-    seen: set[str] = set()
-    for c in cashtags + quoted + caps + tags + whole_c + bigrams[:4] + top[:6]:
-        c = " ".join(w[:1].upper() + w[1:] for w in c.split())
-        key = re.sub(r"[^a-z0-9]", "", c.lower())
-        if key and key not in seen and len(c) <= NAME_MAX and ticker_for(c):
-            seen.add(key)
-            pool.append(c)
-    desc = re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", (describe if describe is not None else text) or "")).strip()
-    desc = desc[:180] + "…" if len(desc) > 180 else desc
-    return [{"name": n, "ticker": ticker_for(n), "description": desc} for n in pool[:limit]]
 
 
 def same_post_key(url: str) -> str:
@@ -124,11 +77,12 @@ def launch_draft(post: Post, limit: int = 5) -> dict:
         if ref and ref.text:
             verb = {"reply": "replying to", "repost": "reposting", "forward": "forwarded from"}.get(ref.kind, "quoting")
             narrative += f"\n\n{verb} @{ref.author}: {ref.text}" if ref.author else f"\n\n{verb}: {ref.text}"
-    # Names may come from the quoted/parent post too; the description is the post's own words.
-    suggestions = heuristic(post.full_text(), limit=limit, describe=post.text or post.full_text())
     images = _images(post)
     links = _links(post)
-    warnings: list[str] = []
+    # Names may come from the quoted/parent post too; the description is the post's own words.
+    engine, suggestions, warnings = suggest.suggestions(
+        narrative, [i["url"] for i in images], raw=post.full_text(),
+        describe=post.text or post.full_text(), limit=limit)
     if not suggestions:
         warnings.append("no name could be drawn from the post text: type one")
     if images:
@@ -141,7 +95,7 @@ def launch_draft(post: Post, limit: int = 5) -> dict:
     return {
         "draft": True,
         "sends_anything": False,
-        "engine": "heuristic",
+        "engine": engine,
         "post": post.to_dict(),
         "suggestions": suggestions,
         "images": images,
@@ -151,8 +105,7 @@ def launch_draft(post: Post, limit: int = 5) -> dict:
         # Prefilled form values. No image is preselected: picking one is a rights decision.
         "form": {"name": first["name"], "ticker": first["ticker"], "description": first["description"],
                  "image_url": "", **links},
-        # Radar tie-in ("who else launched off this post"). None = not looked up yet.
-        # TODO(integration): radar fills this via attach_same_post_launches(draft, launches).
+        # Radar tie-in ("who else launched off this post"). None = not looked up (no radar data).
         "same_post_key": same_post_key(post.url),
         "same_post_launches": None,
         "warnings": warnings,

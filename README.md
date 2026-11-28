@@ -1,4 +1,4 @@
-# PROJECT_NAME
+# Haven
 
 A local, open-source launcher for pump.fun coins. It builds the create transaction itself, shows
 you exactly what it will do, simulates it, and sends it only when you explicitly confirm.
@@ -100,7 +100,7 @@ More detail, including how to report a vulnerability: [SECURITY.md](SECURITY.md)
 Requires Python 3.10+.
 
 ```bash
-git clone <repo-url> && cd <repo>
+git clone https://github.com/OWNER/haven && cd haven   # OWNER is a placeholder until the repo is published
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                               # optional; defaults work for a dry run
@@ -142,6 +142,13 @@ press **Simulate**, then **Launch**. Up to three variants side by side, each fro
 each a separate click. The settings row holds the pair picker and pump.fun's create options; the
 wallet tools section shows balances and claimable creator fees and can claim, close empty token
 accounts, or sweep a wallet, each after a simulation and a typed confirmation.
+
+The **Feed** panel at the top is optional and bring-your-own: posts from your own X API token,
+your own Telegram bot, RSS / Atom URLs and a local webhook, live, with a watchlist editor and a
+"Launch from post" button that prefills a variant (the post's images are offered under a rights
+warning, none selected). It starts only when a source is configured, and it never sends anything:
+upload, Simulate and the typed LAUNCH are the same as by hand. Setup, costs and limits:
+[docs/FEEDS.md](docs/FEEDS.md).
 
 ![UI screenshot placeholder](docs/screenshots/ui.png)
 
@@ -300,6 +307,7 @@ All settings come from environment variables or a local `.env` file (git-ignored
 | `LAUNCHER_QUOTE_BUY_SLIPPAGE_BPS` | `300` | Non-SOL pairs: headroom on the dev buy's minimum tokens out. |
 | `LAUNCHER_FEE_LAMPORTS`, `LAUNCHER_FEE_RECIPIENT` | `0`, unset | Fee hook, off. |
 | `BLOCK0_FEE_BPS` | unset (`rate TBA`) | pump.fun block0 fee rate in basis points, used only by the radar's estimate. |
+| `X_BEARER_TOKEN`, `TELEGRAM_BOT_TOKEN`, `FEEDS_*` | unset | Optional feed sources and the local feed endpoint (port `8861`). See [docs/FEEDS.md](docs/FEEDS.md#settings). |
 
 ## How the transaction is built
 
@@ -341,6 +349,7 @@ launcher/   core: config, RPC client + IDL decoder, transaction builder (pumptx)
             creator-fee tools (feetools), wallet ops + shared send path (ops), metadata upload,
             wallets, vanity mint pool, fee hook, CLI (python -m launcher)
 web/        local UI (python -m web), 127.0.0.1 only
+feeds/      bring-your-own social feed + launch-from-post drafts (python -m feeds), shown in the UI
 radar/      read-only bundle / co-sign / block0 scanner (python -m radar)
 autosell/   optional dev-wallet sell (python -m autosell), off by default
 tests/      offline tests: no network, no keys

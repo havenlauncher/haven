@@ -1,5 +1,5 @@
 [project]
-name = "PROJECT_NAME"
+name = "haven"
 version = "0.1.0"
 description = "Local, open-source pump.fun launcher: direct create, dry-run first, keys never leave your machine."
 readme = "README.md"
@@ -16,14 +16,16 @@ dependencies = [
 
 [project.optional-dependencies]
 names = ["anthropic==2.6.0"]
+feeds = ["telethon>=1.36,<2"]  # only for the optional Telegram user-account source
 dev = ["pytest==9.1.1", "httpx==0.28.1"]
 
 [tool.setuptools]
-packages = ["launcher", "radar", "autosell", "web"]
+packages = ["launcher", "radar", "autosell", "web", "feeds"]
 
 [tool.setuptools.package-data]
 launcher = ["idl/*.json", "data/*.json"]
 web = ["*.html"]
+feeds = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

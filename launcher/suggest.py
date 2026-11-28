@@ -21,13 +21,17 @@ from . import config
 UA = config.USER_AGENT
 MODEL = config.env("LAUNCHER_MODEL", "claude-sonnet-5-5")
 
+NAME_MAX = 32
+TICKER_MAX = 13
+
 STOP = set("""a an the and or but if then so of to in on at by for with from up down out over under again
 further once here there when where why how all any both each few more most other some such no nor not only own
 same than too very can will just don should now is are was were be been being have has had having do does did
 doing i me my we our you your he him his she her it its they them their what which who whom this that these those
-am im it's i'm you're dont didnt cant wont isnt arent wasnt rt via amp new just like get got one would could also
+am im it's i'm you're dont didnt cant wont isnt arent wasnt rt via amp new like get got one would could also
 about into after before because while really still even ever much many lot lots today tomorrow yesterday thing
-things gonna wanna going people said says say make made know think want need see look time year years day days""".split())
+things gonna wanna going people said says say make made know think want need see look time year years day days
+breaking update news just""".split())
 
 
 def tweet_id(url: str) -> str | None:
@@ -65,44 +69,39 @@ def fetch_tweet(url: str) -> dict:
 def ticker_for(name: str) -> str:
     clean = re.sub(r"[^A-Za-z0-9 ]", "", name).strip()
     joined = clean.replace(" ", "").upper()
-    if len(joined) <= 13:
+    if len(joined) <= TICKER_MAX:
         return joined
-    return "".join(w[0] for w in clean.split() if w).upper()
+    return "".join(w[0] for w in clean.split() if w).upper()[:TICKER_MAX]
 
 
-def heuristic(text: str, author: str | None = None) -> list[dict]:
-    t = re.sub(r"https?://\S+", " ", text)
-    tags = [h for h in re.findall(r"#(\w{3,})", t)]
-    t2 = re.sub(r"[@#]\w+", " ", t)
-    quoted = [q.strip() for q in re.findall(r"[\"“']([^\"”']{3,30})[\"”']", t2)]
+def heuristic(text: str, author: str | None = None, limit: int = 5, describe: str | None = None) -> list[dict]:
+    """Name/ticker/description options from the words of the post. No model, no network.
+    `describe` = the text the description is cut from (default: `text`). [] if no name can be drawn."""
+    t = re.sub(r"https?://\S+", " ", text or "")
+    cashtags = re.findall(r"\$([A-Za-z][A-Za-z0-9]{1,12})\b", t)
+    tags = re.findall(r"#(\w{3,})", t)
+    t2 = re.sub(r"[@#$]\w+", " ", t)
+    quoted = [q.strip() for q in re.findall(r"[\"“‘]([^\"”’]{3,30})[\"”’]", t2)]
     caps = [c.strip() for c in re.findall(r"\b(?:[A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+){0,2})\b", t2)
             if c.strip().lower() not in STOP and len(c.strip()) > 2]
-    words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", t2) if w.lower() not in STOP]
-    freq = Counter(words)
-    top = [w for w, _ in sorted(freq.items(), key=lambda kv: (-kv[1], -len(kv[0])))]
-    bigrams = []
-    seq = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9']+", t2)]
-    for a, b in zip(seq, seq[1:]):
-        if a.lower() not in STOP and b.lower() not in STOP:
-            bigrams.append(f"{a} {b}")
+    seq = re.findall(r"[A-Za-z][A-Za-z0-9']+", t2)
+    words = [w.lower() for w in seq if len(w) > 2 and w.lower() not in STOP]
+    top = [w for w, _ in sorted(Counter(words).items(), key=lambda kv: (-kv[1], -len(kv[0])))]
+    bigrams = [f"{a} {b}" for a, b in zip(seq, seq[1:]) if a.lower() not in STOP and b.lower() not in STOP]
     whole = re.sub(r"\s+", " ", t2).strip(" .!?:-")
-    whole_c = [whole.title()] if 3 <= len(whole) <= 32 else []
+    whole_c = [whole] if 3 <= len(whole) <= NAME_MAX else []
+
     pool: list[str] = []
     seen: set[str] = set()
-    for c in quoted + caps + tags + whole_c + bigrams[:4] + [w.title() for w in top[:6]]:
+    for c in cashtags + quoted + caps + tags + whole_c + bigrams[:4] + top[:6]:
         c = " ".join(w[:1].upper() + w[1:] for w in c.split())
         key = re.sub(r"[^a-z0-9]", "", c.lower())
-        if c and key and key not in seen and len(c) <= 32:
+        if key and key not in seen and len(c) <= NAME_MAX and ticker_for(c):
             seen.add(key)
             pool.append(c)
-    if not pool:
-        pool = ["Narrative"]
-    desc_src = re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", text)).strip()
-    desc = (desc_src[:180] + "…") if len(desc_src) > 180 else desc_src
-    out = []
-    for name in pool[:5]:
-        out.append({"name": name[:32], "ticker": ticker_for(name), "description": desc})
-    return out
+    desc = re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", (describe if describe is not None else text) or "")).strip()
+    desc = desc[:180] + "…" if len(desc) > 180 else desc
+    return [{"name": n, "ticker": ticker_for(n), "description": desc} for n in pool[:limit]]
 
 
 SCHEMA = {
@@ -153,6 +152,23 @@ def claude(text: str, images: list[str]) -> list[dict]:
     return out
 
 
+def suggestions(body: str, images: list[str] | None = None, raw: str | None = None,
+                describe: str | None = None, limit: int = 5) -> tuple[str, list[dict], list[str]]:
+    """(engine, options, warnings). The one suggester behind both the Prepare button and the feed's
+    "launch from post" draft. With ANTHROPIC_API_KEY set the model writes the options from `body`
+    (and up to two http image URLs); otherwise, or if that fails, the keyword heuristic reads
+    `raw` (default `body`). No key = no network call."""
+    warnings: list[str] = []
+    if os.environ.get("ANTHROPIC_API_KEY") and (body or "").strip():
+        try:
+            out = claude(body, list(images or []))[:limit]
+            if out:
+                return MODEL, out, warnings
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"claude failed ({type(e).__name__}: {str(e)[:160]}), used heuristic")
+    return "heuristic", heuristic(raw if raw is not None else body, limit=limit, describe=describe), warnings
+
+
 def prepare(tweet_url: str | None, text: str | None, images: list[str] | None) -> dict:
     tw = None
     warnings: list[str] = []
@@ -179,17 +195,12 @@ def prepare(tweet_url: str | None, text: str | None, images: list[str] | None) -
             if u and u not in seen:
                 seen.add(u)
                 cands.append({"url": u, "source": src})
-    engine = "heuristic"
-    sugg: list[dict] = []
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        try:
-            sugg = claude(body, [c["url"] for c in cands if c["source"] in ("tweet", "quote", "passed")])
-            engine = MODEL
-        except Exception as e:  # noqa: BLE001
-            warnings.append(f"claude failed ({type(e).__name__}: {str(e)[:160]}), used heuristic")
+    raw = "\n".join(x for x in [(text or "").strip(), (tw or {}).get("text", ""), (tw or {}).get("quote_text", "")] if x)
+    engine, sugg, warn = suggestions(body, [c["url"] for c in cands if c["source"] in ("tweet", "quote", "passed")],
+                                     raw=raw or body)
+    warnings += warn
     if not sugg:
-        raw = "\n".join(x for x in [(text or "").strip(), (tw or {}).get("text", ""), (tw or {}).get("quote_text", "")] if x)
-        sugg = heuristic(raw or body, (tw or {}).get("author"))
+        sugg = [{"name": "Narrative", "ticker": "NARRATIVE", "description": ""}]
     links = {"twitter": (tw or {}).get("url") or (tweet_url or ""), "telegram": "", "website": ""}
     return {"engine": engine, "suggestions": sugg, "images": cands, "links": links, "tweet": tw,
             "narrative": body, "warnings": warnings}

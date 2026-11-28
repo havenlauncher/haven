@@ -25,7 +25,7 @@ button.go{background:#0f3a26;border-color:#1f7a4f;color:var(--acc);font-weight:7
 button.launch{background:#4a1111;border-color:#a33;color:#ffb3b3;font-weight:700;width:100%;padding:8px}
 .row{display:flex;gap:8px;align-items:center}
 .row>*{flex:1}
-.row>.shrink{flex:0 0 auto}
+.row>.shrink{flex:0 0 auto;width:auto}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 @media (max-width:1100px){.grid3{grid-template-columns:1fr}}
 label{display:block;color:var(--dim);font-size:11px;margin:6px 0 2px}
@@ -50,6 +50,21 @@ a{color:var(--blue)}
 .small{font-size:11px}
 .chk{display:flex;gap:6px;align-items:center;color:var(--dim)}
 .chk input{width:auto}
+main>section{min-width:0}
+#feedSec{overflow-wrap:anywhere}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11px;color:var(--dim);white-space:nowrap}
+.chip.ok{color:var(--acc);border-color:#1f7a4f}.chip.bad{color:var(--bad);border-color:#a33}.chip.warn{color:var(--warn);border-color:#7a6320}
+.feed{display:grid;gap:6px;max-height:420px;overflow:auto;margin-top:8px}
+.post{border:1px solid var(--line);border-radius:4px;padding:6px 8px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+.post .who{color:var(--blue)}
+.post .txt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:7em;overflow:hidden}
+.post .ref{border-left:2px solid var(--line);padding-left:6px;color:var(--dim);margin-top:3px;max-height:4.2em;overflow:hidden;overflow-wrap:anywhere}
+.post .thumbs{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
+.post .thumbs img{width:56px;height:56px;object-fit:cover;border:1px solid var(--line);border-radius:3px}
+.post .side{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.rights{border:1px solid #7a6320;border-radius:4px;padding:6px 8px;margin:6px 0;color:var(--warn);font-size:12px}
+@media (max-width:700px){.row{flex-wrap:wrap}.row>*{flex:1 1 150px;min-width:0}.row>.shrink{max-width:100%}.post{grid-template-columns:1fr}.post .side{flex-direction:row;align-items:center}}
 </style>
 </head>
 <body>
@@ -60,6 +75,53 @@ a{color:var(--blue)}
   <span class="pill" id="grindPill"></span>
 </header>
 <main>
+<section id="feedSec">
+  <h2>Feed · your own sources (optional) <span id="feedState" class="dim"></span></h2>
+  <div id="feedEmpty" hidden>
+    <div><b>Add a source</b> <span class="dim">to see posts here and launch from one. Nothing is scraped: every source is one you authorise.</span></div>
+    <div class="small dim" style="margin-top:4px">
+      X: put your own <code>X_BEARER_TOKEN</code> in <code>.env</code> (X bills per post read) · Telegram: <code>TELEGRAM_BOT_TOKEN</code> ·
+      RSS / Atom: add a feed URL to the watchlist · Webhook: POST JSON from your own tools. Then restart <code>python -m web</code>. See <code>docs/FEEDS.md</code>.
+    </div>
+    <div class="row small" style="margin-top:6px">
+      <button class="shrink" id="feedStart">start the feed now (webhook + watchlist editor)</button>
+      <span class="dim" id="feedEmptyMsg"></span>
+    </div>
+  </div>
+  <div id="feedOn" hidden>
+    <div class="chips small" id="feedSources"></div>
+    <div class="row small" style="margin-top:6px">
+      <span class="dim" id="feedBudget"></span>
+      <div class="chk shrink"><input type="checkbox" id="feedMatched"> watchlist hits only</div>
+      <span class="dim shrink">launch from post fills variant</span>
+      <select id="feedSlot" class="shrink" style="width:auto"><option>A</option><option>B</option><option>C</option></select>
+    </div>
+    <div class="feed" id="feedList"></div>
+    <details id="wlBox" style="margin-top:8px"><summary>watchlist · accounts, keywords, groups, RSS feeds, mutes</summary>
+      <div class="row small" style="margin-top:6px">
+        <select id="wlKind" class="shrink" style="width:auto">
+          <option value="x.accounts">X account</option>
+          <option value="x.keywords">X keyword (searches all of X: billed)</option>
+          <option value="keywords">keyword tag (all sources)</option>
+          <option value="telegram.chats">Telegram chat</option>
+          <option value="rss.feeds">RSS / Atom feed URL</option>
+          <option value="mute.accounts">mute account</option>
+          <option value="mute.keywords">mute keyword</option>
+        </select>
+        <input id="wlValue" placeholder="value to add">
+        <button class="shrink" id="wlAdd">add + save</button>
+      </div>
+      <label>watchlist JSON (saved to the local watchlist file; applies without a restart)</label>
+      <textarea id="wlText" rows="12" spellcheck="false"></textarea>
+      <div class="row small" style="margin-top:6px">
+        <button class="shrink" id="wlSave">save watchlist</button>
+        <button class="shrink" id="wlReload">reload</button>
+        <span id="wlMsg" class="dim"></span>
+      </div>
+    </details>
+  </div>
+</section>
+
 <section>
   <h2>1 · Narrative</h2>
   <div class="row">
@@ -75,8 +137,10 @@ a{color:var(--blue)}
 
 <section id="suggSec" hidden>
   <h2>2 · Suggestions <span id="engine" class="dim"></span></h2>
+  <div id="draftNote" class="small" hidden></div>
   <div class="sugg" id="sugg"></div>
   <h2 style="margin-top:10px">Images found in the post (only use artwork you have the right to use)</h2>
+  <div id="rightsWarn" class="rights" hidden></div>
   <div class="imgs" id="imgs"></div>
   <div class="row small" style="margin-top:6px">
     <span class="dim shrink">upload a local image into variant:</span>
@@ -292,10 +356,13 @@ ${tail?`<span class="dim">${esc(tail)}</span>`:""}
 function renderPrep(){
   $("#suggSec").hidden = false;
   $("#engine").textContent = "· " + PREP.engine;
+  $("#rightsWarn").hidden = !PREP.rights; $("#rightsWarn").textContent = PREP.rights || "";
+  $("#draftNote").hidden = !PREP.note; $("#draftNote").innerHTML = PREP.note || "";
   $("#sugg").innerHTML = PREP.suggestions.map((x,i) => `<div class="sug"><div class="t">${esc(x.name)} <span class="dim">$${esc(x.ticker)}</span></div>
     <div class="d">${esc(x.description)}</div>${SLOTS.map(s=>`<button data-i="${i}" data-s="${s}">→ ${s}</button>`).join(" ")}</div>`).join("");
   $("#imgs").innerHTML = PREP.images.map((im,i) => `<figure><img src="${esc(im.url)}" loading="lazy" referrerpolicy="no-referrer">${esc(im.source)}
     <div class="btns">${SLOTS.map(s=>`<button data-img="${i}" data-s="${s}">${s}</button>`).join("")}</div></figure>`).join("") || '<span class="dim">no images found; paste a URL or upload</span>';
+  if (!PREP.suggestions.length) $("#sugg").innerHTML = '<span class="dim">no name could be drawn from the post: type one in the variant</span>';
 }
 $("#sugg").addEventListener("click", e => {
   const i = e.target.dataset.i, s = e.target.dataset.s; if (i==null) return;
@@ -317,7 +384,7 @@ $("#prepBtn").onclick = async () => {
   const images = $("#imgurls").value.split(/\s+/).filter(Boolean);
   const r = await api("/prepare", {tweet_url: $("#tweet").value.trim() || null, text: $("#text").value, images});
   if (!r.ok){ $("#prepMsg").innerHTML = `<span class="bad">${esc(r.error)}</span>`; return; }
-  PREP = r;
+  PREP = r;   // (no rights/note keys: those belong to a feed draft)
   $("#prepMsg").innerHTML = (r.tweet?`@${esc(r.tweet.author)}: ${esc(r.tweet.text.slice(0,200))}`:"") + (r.warnings||[]).map(w=>`<div class="warn">! ${esc(w)}</div>`).join("");
   SLOTS.forEach((s,i) => {
     const sg = r.suggestions[i] || r.suggestions[0];
@@ -392,6 +459,154 @@ ${Object.entries(s.sol_delta||{}).map(([a,d])=>`SOL ${esc(a.slice(0,8))}… ${d>
   loadTools(); loadWallets(0);
 });
 
+// ---- feed panel: the local feeds endpoint (its own port, loopback, origin-checked) ----
+let FEED_BASE = null, FEED_POSTS = [], FEED_ES = null, FEED_HEALTH = null;
+const httpUrl = u => /^https?:\/\//i.test(u||"") ? u : "";
+const feedMedia = u => (u||"").startsWith("/") ? FEED_BASE + u : httpUrl(u);
+async function feedApi(path, method, body){
+  const r = await fetch(FEED_BASE + path, body ? {method, headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+  return j;
+}
+function ago(ts){
+  if (!ts) return "";
+  const d = Math.max(0, Date.now()/1000 - ts);
+  return d < 60 ? Math.floor(d)+"s" : d < 3600 ? Math.floor(d/60)+"m" : d < 86400 ? Math.floor(d/3600)+"h" : Math.floor(d/86400)+"d";
+}
+function refHtml(r){
+  if (!r || !(r.text || r.author)) return "";
+  const verb = {reply:"replying to", repost:"reposting", forward:"forwarded from"}[r.kind] || "quoting";
+  return `<div class="ref">${verb}${r.author?" @"+esc(r.author):""}: ${esc(r.text)}</div>`;
+}
+function postHtml(p){
+  const thumbs = (p.media||[]).map(m => feedMedia(m.kind==="photo"||m.kind==="thumb" ? m.url : m.preview_url)).filter(Boolean).slice(0,4);
+  const n = p.same_post_count;
+  return `<div class="post" data-id="${esc(p.id)}">
+    <div><span class="chip">${esc(p.source)}</span> <span class="who">${p.author?"@"+esc(p.author):esc(p.feed||"")}</span>
+      <span class="dim">${esc(p.author_name||"")} · ${ago(p.ts||p.received_ts)} ago${p.feed&&p.author?" · "+esc(p.feed):""}</span>
+      <div class="txt">${esc(p.text)}</div>${refHtml(p.quoted)}${refHtml(p.reply_to)}
+      ${thumbs.length?`<div class="thumbs">${thumbs.map(u=>`<img src="${esc(u)}" loading="lazy" referrerpolicy="no-referrer" alt="">`).join("")}</div>`:""}
+      <div class="chips" style="margin-top:4px">${(p.matched||[]).map(m=>`<span class="chip ok">${esc(m)}</span>`).join("")}
+        ${n==null?"":`<span class="chip ${n?"warn":""}">${n} coin${n===1?"":"s"} already launched off this post</span>`}</div></div>
+    <div class="side"><button class="go" data-draft="1">Launch from post</button>
+      ${httpUrl(p.url)?`<a class="small" href="${esc(httpUrl(p.url))}" target="_blank" rel="noopener noreferrer">open post</a>`:""}</div>
+  </div>`;
+}
+function renderFeed(){
+  const only = $("#feedMatched").checked;
+  const rows = FEED_POSTS.filter(p => !only || (p.matched||[]).length);
+  $("#feedList").innerHTML = rows.length ? rows.map(postHtml).join("")
+    : `<div class="dim small">${FEED_POSTS.length ? "no watchlist hits among the posts so far" : "no posts yet. Posts appear here live as your sources deliver them (an RSS feed only shows items newer than 15 minutes on first start)."}</div>`;
+}
+function addPost(p){
+  if (FEED_POSTS.some(x => x.id === p.id)) return;
+  FEED_POSTS.unshift(p);
+  if (FEED_POSTS.length > 200) FEED_POSTS.length = 200;
+}
+async function feedHealth(){
+  try {
+    const h = FEED_HEALTH = await feedApi("/health");
+    const cls = st => st==="ok" ? "ok" : (st==="error"||st==="stopped") ? "bad" : st==="paused" ? "warn" : "";
+    $("#feedSources").innerHTML = Object.entries(h.sources||{}).map(([name, st]) => {
+      const bad = Object.entries(st.feeds||{}).filter(([,v]) => v!=="ok");
+      const detail = [st.detail, ...bad.map(([k,v]) => `${k}: ${v}`)].filter(Boolean).join(" · ");
+      const more = st.state==="off" ? "" : (st.posts!=null ? ` · ${st.posts} posts` : "") + (st.stream ? ` · stream ${esc(st.stream)}` : "") + (st.errors ? ` · ${st.errors} err` : "");
+      return `<span class="chip ${bad.length&&st.state==="ok"?"warn":cls(st.state)}" title="${esc(detail)}">${esc(name)} · ${esc(st.state||"?")}${more}</span>` +
+             (detail && st.state!=="off" && st.state!=="ok" || bad.length ? ` <span class="dim">${esc(detail.slice(0,140))}</span>` : "");
+    }).join(" ");
+    const c = h.configured || {}, b = ((h.sources||{}).x||{}).budget;
+    $("#feedBudget").innerHTML = c.x
+      ? `X daily budget: <i class="${c.x_daily_post_cap && b && b.posts>=c.x_daily_post_cap?"bad":"ok"}">${b?b.posts:0}</i> / ${c.x_daily_post_cap||"no cap"} posts read today (UTC)${b&&b.user_lookups?` · ${b.user_lookups} user lookups`:""} · mode ${esc(c.x_mode)} · X bills each post read`
+      : `X: off (no X_BEARER_TOKEN) · ${h.counts.published} posts in, ${h.counts.duplicate} duplicates, ${h.counts.filtered} muted`;
+    $("#feedState").textContent = "· live on :" + CFG.feeds.port;
+  } catch (e) {
+    $("#feedState").innerHTML = `· <span class="bad">feed endpoint not reachable: ${esc(e.message)}</span>`;
+  }
+  renderFeed();   // keeps the ages fresh
+}
+async function loadWatchlist(){
+  try { $("#wlText").value = JSON.stringify(await feedApi("/watchlist"), null, 2); $("#wlMsg").textContent = ""; }
+  catch (e) { $("#wlMsg").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+}
+async function saveWatchlist(data){
+  try {
+    const saved = await feedApi("/watchlist", "PUT", data);
+    $("#wlText").value = JSON.stringify(saved, null, 2);
+    $("#wlMsg").innerHTML = `<span class="ok">saved</span> · applies without a restart`;
+    feedHealth();
+    return true;
+  } catch (e) { $("#wlMsg").innerHTML = `<span class="bad">${esc(e.message)}</span>`; return false; }
+}
+function watchlistFromText(){
+  try { return JSON.parse($("#wlText").value || "{}"); }
+  catch (e) { $("#wlMsg").innerHTML = `<span class="bad">not valid JSON: ${esc(e.message)}</span>`; return null; }
+}
+$("#wlSave").onclick = () => { const d = watchlistFromText(); if (d) saveWatchlist(d); };
+$("#wlReload").onclick = loadWatchlist;
+$("#wlAdd").onclick = async () => {
+  const d = watchlistFromText(), val = $("#wlValue").value.trim(); if (!d || !val) return;
+  const [sec, key] = $("#wlKind").value.split(".");
+  const box = key ? (d[sec] = d[sec] || {}) : d, k = key || sec;
+  box[k] = box[k] || [];
+  const item = k==="feeds" ? {url: val} : val;
+  if (!box[k].some(x => (x.url||x) === val)) box[k].push(item);
+  if (await saveWatchlist(d)) $("#wlValue").value = "";
+};
+$("#feedMatched").onchange = renderFeed;
+$("#feedList").addEventListener("click", async e => {
+  if (!e.target.dataset.draft) return;
+  const id = e.target.closest(".post").dataset.id, s = $("#feedSlot").value, btn = e.target;
+  btn.disabled = true;
+  try {
+    const d = await feedApi("/draft?id=" + encodeURIComponent(id));   // a draft: nothing is sent, uploaded or signed
+    const same = d.same_post_launches;
+    PREP = {engine: d.engine + " · draft from a feed post", suggestions: d.suggestions || [], links: d.links,
+            images: (d.images||[]).map(i => ({url: feedMedia(i.url), source: i.source + (i.from_author ? " @"+i.from_author : "")})).filter(i => i.url),
+            rights: d.image_rights_warning || "",
+            note: `<b class="ok">Draft → variant ${s}</b> from ${esc((d.narrative||"").slice(0,160))}<br>` +
+              `<span class="dim">Nothing was sent. No image is selected: pick one below only if you have the right to use it, or upload your own. Then upload the metadata, Simulate, and LAUNCH as usual.</span>` +
+              (same==null ? "" : `<div class="${same.length?"warn":"dim"}">radar: ${same.length} coin(s) already launched off this post${same.length?": "+same.slice(0,6).map(x=>`$${esc(x.ticker||"?")} ${esc(String(x.mint||"").slice(0,6))}…`).join(", "):""}</div>`) +
+              (d.warnings||[]).filter(w => w !== d.image_rights_warning).map(w=>`<div class="warn">! ${esc(w)}</div>`).join("")};
+    const f = d.form || {};
+    Object.assign(V[s], {name: f.name||"", ticker: f.ticker||"", description: f.description||"", image: "",   // no image preselected
+                         twitter: f.twitter||"", telegram: f.telegram||"", website: f.website||"",
+                         metadata_uri: "", sim: null, simHtml: "", launched: null});
+    renderPrep(); renderVars();
+    $("#suggSec").scrollIntoView({behavior: "smooth", block: "start"});
+  } catch (err) { alert("draft failed: " + err.message); }
+  finally { btn.disabled = false; }
+});
+$("#feedStart").onclick = async () => {
+  $("#feedEmptyMsg").textContent = "starting…";
+  const r = await api("/feeds/start", {}, {"X-Launch-Token": TOKEN});
+  CFG.feeds = r.feeds || CFG.feeds;
+  if (!r.ok) { $("#feedEmptyMsg").innerHTML = `<span class="bad">${esc(r.error||"could not start")}</span>`; return; }
+  initFeed();
+};
+async function initFeed(){
+  const f = CFG.feeds || {};
+  $("#feedEmpty").hidden = !!f.running; $("#feedOn").hidden = !f.running;
+  if (!f.running){
+    $("#feedState").textContent = "· off";
+    $("#feedEmptyMsg").innerHTML = f.error ? `<span class="bad">${esc(f.error)}</span>` : (f.watchlist_path ? `watchlist file: ${esc(f.watchlist_path)}` : "");
+    return;
+  }
+  FEED_BASE = `http://${location.hostname}:${f.port}`;
+  let last = 0;
+  try {
+    const r = await feedApi("/posts?limit=100");
+    FEED_POSTS = r.posts || []; last = r.last_seq || 0;
+  } catch (e) { $("#feedState").innerHTML = `· <span class="bad">${esc(e.message)}</span>`; }
+  renderFeed();
+  if (FEED_ES) FEED_ES.close();
+  FEED_ES = new EventSource(FEED_BASE + "/stream?after=" + last);   // replays what arrived since the backfill
+  FEED_ES.addEventListener("post", ev => { try { addPost(JSON.parse(ev.data)); renderFeed(); } catch (_) {} });
+  await feedHealth(); setInterval(feedHealth, 10000);
+  if (!(f.configured||[]).length) $("#wlBox").open = true;   // started with no source yet: the editor is where one is added
+  loadWatchlist();
+}
+
 $("#grindBtn").onclick = async () => { const g = await api("/grind"); await api("/grind", g.running?{stop:true}:{n:3}); pollGrind(); };
 
 (async () => {
@@ -403,6 +618,7 @@ $("#grindBtn").onclick = async () => { const g = await api("/grind"); await api(
   $("#pairList").innerHTML = (CFG.pairs||[]).map(p => `<option value="${esc(p.symbol)}">${esc(p.source)} · ${esc(p.mint)}</option>`).join("");
   $("#block0Notice").textContent = CFG.block0_notice ? "! " + CFG.block0_notice + " This launcher buys only from the dev wallet, inside the create transaction." : "";
   $("#cfgPill").innerHTML = `rpc <i>${esc(CFG.rpc)}</i> · names <i>${CFG.model_names?esc(CFG.model):"heuristic"}</i> · pinata <i>${CFG.pinata?"on":"off"}</i> · max dev buy <i>${CFG.max_dev_buy}</i> · fee hook <i>${CFG.fee_hook?"ON":"off"}</i>`;
+  initFeed();
   await loadWallets(1); renderVars(); loadLog(); pollGrind(); setInterval(pollGrind, 4000);
 })();
 </script>

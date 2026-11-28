@@ -8,8 +8,9 @@ Every source is turned into the same `Post` shape, deduplicated, matched against
 and offered to the UI over a small local HTTP + SSE endpoint. A post can be turned into a launch
 **draft** (name and ticker ideas, the post's own images, links). A draft never sends anything.
 
-Status: the module is standalone. The web UI is not wired to it yet; see
-[Integration](#integration-todo).
+Status: wired into the launch page. `python -m web` starts the feed next to the page when a
+source is configured and shows it as the **Feed** panel; see [In the launch page](#in-the-launch-page).
+`python -m feeds serve` still runs it on its own.
 
 | Source | What you need | Cost | Latency |
 |---|---|---|---|
@@ -23,16 +24,48 @@ Status: the module is standalone. The web UI is not wired to it yet; see
 
 ```
 python -m feeds check      # what is configured; makes no network calls
-python -m feeds serve      # run the sources + http://127.0.0.1:8861
+python -m web              # the launch page with the Feed panel (http://127.0.0.1:8860)
+python -m feeds serve      # or: only the sources + http://127.0.0.1:8861, no page
 python -m feeds draft --text "They named it \"Moon Dog\"" --url https://x.com/someone/status/123
 ```
 
-1. Copy the keys you need from `feeds/.env.example` into the repo's `.env` (git-ignored).
-2. Copy `feeds/watchlist.example.json` to `.local/feeds/watchlist.json` and edit it
-   (or `PUT /watchlist` once the server is running).
-3. `python -m feeds serve`.
+1. Copy the feed keys you need from `.env.example` (the "Feeds" block) into the repo's `.env`
+   (git-ignored).
+2. Copy `feeds/watchlist.example.json` to `.local/feeds/watchlist.json` and edit it, or use the
+   watchlist editor in the Feed panel (`PUT /watchlist`).
+3. `python -m web`.
 
 A source with no credentials is simply off. RSS and the webhook need none.
+
+## In the launch page
+
+`python -m web` starts the feed hub, its sources and the local endpoint below **only if a source
+is configured**: an X or Telegram credential in `.env`, an RSS feed in the watchlist, or
+`FEEDS_WEBHOOK_SECRET`. Otherwise no second port is opened and the panel shows an "Add a source"
+note with a button that starts the endpoint anyway (webhook in, plus the watchlist editor, which
+is where an RSS feed is added). `python -m web --no-feeds` never starts it at launch.
+
+The Feed panel:
+
+- **Live list**: backfilled from `GET /posts`, then `EventSource` on `/stream?after=<last seq>`.
+  Each card shows the source, author, age, text, the quoted or replied-to post, image thumbnails
+  and the watchlist hits (`matched`). "watchlist hits only" filters the list.
+- **Source status** from `GET /health` every 10 s: one chip per source (state, post count, stream
+  state, errors; a broken RSS feed is named), and the **X daily budget**: posts read today against
+  `X_DAILY_POST_CAP`.
+- **Watchlist editor**: the JSON from `GET /watchlist`, saved with `PUT /watchlist` (validated;
+  applies without a restart), plus a one-line "add" for an account, keyword, chat, RSS URL or mute.
+- **Launch from post**: `GET /draft?id=<post id>`, then the draft's `form` (name, ticker,
+  description, links) is put into the variant you chose (A, B or C). The draft's other name
+  options appear as the usual suggestions, and the post's images appear under the rights warning
+  with **none selected**: the variant's image stays empty until you click one or upload your own.
+  From there it is the same path as a hand-filled form: upload the metadata, **Simulate**, then
+  type LAUNCH. A draft cannot skip any of it.
+- If the radar log can answer it, a card shows how many coins already launched off the same post,
+  and the draft lists them (see `same_post_launches` below).
+
+The page reads the endpoint from its own origin (`http://127.0.0.1:<LAUNCHER_PORT>`), which is
+the endpoint's default allowed origin. Nothing in the panel can send a transaction.
 
 ## X / Twitter
 
@@ -341,18 +374,29 @@ A post is dropped as a duplicate when any of these was already seen:
 }
 ```
 
-- **Nothing is sent, uploaded, fetched or signed.** A draft only prefills the form; the
+- **No transaction is built, nothing is uploaded or signed.** A draft only prefills the form; the
   launcher's dry-run-first flow is still the only path to a transaction.
-- **Names** come from the post's own words (cashtags, quoted phrases, capitalised names,
-  hashtags). The ticker rule is the launcher's: the name without spaces if it is 13 characters or
-  fewer, otherwise its initials.
+- **Names** come from `launcher.suggest`, the suggester behind the page's Prepare button. With no
+  `ANTHROPIC_API_KEY` that is the keyword heuristic and makes no network call: names from the
+  post's own words (cashtags, quoted phrases, capitalised names, hashtags). With
+  `ANTHROPIC_API_KEY` set, the post text and up to two of its image URLs are sent to the Anthropic
+  API to write the options (`engine` is then the model name); if that fails the heuristic is used
+  and a warning says so. The ticker rule is the same either way: the name without spaces if it is
+  13 characters or fewer, otherwise its initials.
 - **Images** are only the post's own media (then the quoted post's, then the parent's), and always
   come with the rights warning. They belong to whoever made them or appears in them. No image is
   preselected in `form`: choosing one is a decision you make. Profile pictures and banners are
   never offered.
-- **`same_post_launches`** is the radar tie-in ("who else launched off this post"). It is `null`
-  until radar fills it; `same_post_key` is the key to look up.
-  `feeds.attach_same_post_launches(draft, rows)` fills it.
+- **`same_post_launches`** is the radar tie-in ("who else launched off this post").
+  `radar/samepost.py` indexes the local radar log (`.local/radar.jsonl`) by
+  `feeds.same_post_key(<link>)` for every link a row carries (`twitter`, `telegram`, `website`,
+  `links`, or the same keys under `metadata`), and the endpoint fills the field with
+  `feeds.attach_same_post_launches(draft, rows)`: a list of
+  `{mint, ticker, name, launch_ts, buyers, peak_mc_sol, flags}`, `[]` when radar has link data and
+  nothing matches. It stays **`null`** when there is no radar log or no row in it carries a link.
+  That is the case for rows the scanner writes today: it records each coin's metadata URI but does
+  not fetch the metadata, so it has no links to index yet. Posts in `/posts` and `/stream` get a
+  `same_post_count` field under the same rule (absent when the answer would be `null`).
 
 ## Local endpoint
 
@@ -382,6 +426,9 @@ Because any web page you visit can aim requests at `127.0.0.1`:
 - binding to a non-loopback host is refused without `FEEDS_WEBHOOK_SECRET`, and the secret then
   guards every route.
 
+`python -m web` runs this same endpoint in its own process (same port and settings), so do not
+run `python -m feeds serve` next to it: the second one cannot bind the port, and the page says so.
+
 Posts are held in memory only. The files on disk are the watchlist, the cursor file
 (`feeds_state.json`: since-ids, cached X user ids, the daily counter, feed ETags) and, if you
 use it, the Telethon session.
@@ -399,11 +446,17 @@ post = hub.recent(1)[0]
 draft = feeds.launch_draft(post)                      # dict as above; sends nothing
 ```
 
+`feeds` uses two things from the launcher and nothing else of it: its settings
+(`launcher.config.FeedSettings`, re-exported as `feeds.Settings`) and its name suggester
+(`launcher.suggest`). It imports no transaction, wallet, web or radar code.
+
 Adapters can be used alone, e.g. `feeds.rss.parse_feed(xml_bytes, feed_url)`,
 `feeds.x_api.parse_payload(json_dict)`, `feeds.telegram_bot.parse_update(update)`,
 `feeds.webhook.posts_from_body(body)`.
 
 ## Settings
+
+Read by `launcher/config.py` from the environment or the repo's `.env`, like every other setting.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -421,7 +474,7 @@ Adapters can be used alone, e.g. `feeds.rss.parse_feed(xml_bytes, feed_url)`,
 ## Tests
 
 ```
-python -m pytest -q tests/test_feeds_adapters.py tests/test_feeds_core.py tests/test_feeds_server.py
+python -m pytest -q tests/test_feeds_adapters.py tests/test_feeds_core.py tests/test_feeds_server.py tests/test_feeds_wiring.py
 ```
 
 All offline: synthetic payloads in the documented shapes of each API, a scripted HTTP session,
@@ -429,28 +482,9 @@ and the local endpoint on a loopback port picked by the OS. No adapter has been 
 live account in this repo's tests; the first run with real credentials is yours, so start with
 `python -m feeds check`, a small watchlist and a low `X_DAILY_POST_CAP`.
 
-## Integration TODO
+## Not done yet
 
-`feeds/` does not import `launcher/` and `web/` does not know about it yet. To wire it in:
-
-1. **Packaging**: add `feeds` to `[tool.setuptools] packages` in `pyproject.toml` (with
-   `feeds/*.json` as package data), add a `feeds = ["telethon"]` extra, and copy the block from
-   `feeds/.env.example` into the root `.env.example`.
-2. **Run it with the UI**: in `web/server.py` startup, call `feeds.create()`, `runner.start()`
-   and `FeedServer(hub, settings, watchlist, runner).start()` (skip when nothing is configured),
-   and expose the feeds port in `GET /config`. The default allowed origin already matches the UI.
-3. **Feed panel** in `web/index.html`: `new EventSource("http://127.0.0.1:8861/stream")`, render
-   `post` events (author, text, media, `matched` badges, age from `ts`); backfill from `/posts`.
-   Show `/health` source states and the X budget.
-4. **Launch from post**: on click, `GET /draft?id=<post.id>` and fill the existing form from
-   `draft.form`; show `draft.suggestions` as choices and `draft.images` as a picker under
-   `draft.image_rights_warning`. Image URLs with `"local": true` are relative to the feeds
-   endpoint. The chosen image then goes through the launcher's existing `/metadata` upload, and
-   the launch through `/simulate` first, exactly like a hand-filled form.
-5. **Names**: replace `feeds.draft.heuristic` with `launcher.suggest` (which adds the optional
-   model-written names) and delete the copy. Marked `TODO(integration)` in `feeds/draft.py`.
-6. **Radar**: index launches by `feeds.same_post_key(<the coin's twitter/website link>)` and fill
-   `same_post_launches` with `feeds.attach_same_post_launches(draft, rows)`; show the count on
-   the post card before the user clicks launch.
-7. **Watchlist editor** in the UI on `GET` / `PUT /watchlist`.
-8. **Config**: fold `feeds/config.py` into `launcher/config.py` (`TODO(integration)` there).
+- The radar scanner does not fetch coin metadata, so its rows carry no links and
+  `same_post_launches` stays `null` until it does (or until rows with links are written by
+  something else). The index and the lookup are in place and tested.
+- No adapter has been run against a live X or Telegram account here (see Tests).

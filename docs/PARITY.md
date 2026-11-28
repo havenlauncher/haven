@@ -56,12 +56,12 @@ through uxento, but it is an inference from one transaction, not something uxent
 
 | Feature | uxento | J7Tracker | Rapid Launch | This project |
 |---|---|---|---|---|
-| Live social feed (X, Truth Social, Instagram, TikTok, YouTube, Telegram, Binance Square, news) | yes. Their servers scrape about 2,300 X handles and push to the app | yes | tweet to deploy | **partly**. [`feeds/`](FEEDS.md) is a bring-your-own feed: X through your own API token, Telegram through your own bot, RSS / Atom, and a local webhook. It is not yet wired into the launch page. |
-| Post to prefilled launch form | yes | yes | yes | **partly**. The launch page takes a post URL or text and prefills name, ticker, description and images. From a feed card: `feeds` produces the draft; the button on the page is planned. |
+| Live social feed (X, Truth Social, Instagram, TikTok, YouTube, Telegram, Binance Square, news) | yes. Their servers scrape about 2,300 X handles and push to the app | yes | tweet to deploy | **done**, as a bring-your-own feed ([FEEDS.md](FEEDS.md)): X through your own API token, Telegram through your own bot, RSS / Atom, and a local webhook, shown live in the launch page's Feed panel with per-source status and your X daily budget. No scraping, so sources with no API or feed of their own (Instagram, TikTok) are not covered. The adapters are tested offline against the documented API shapes; none has been run against a live account in this repository. |
+| Post to prefilled launch form | yes | yes | yes | **done**. The launch page takes a post URL or text and prefills name, ticker, description and images. A feed card has a "Launch from post" button that prefills a variant from the post; its images are offered under a rights warning with none selected. Upload, simulate and the typed confirmation are unchanged. |
 | Name and ticker suggestions | yes (their model, up to 16 per post) | not seen | not seen | **done**. Keyword heuristic, or your own Anthropic key. |
 | Scraping someone else's private or paid feed | n/a | n/a | n/a | **never**. That includes these three products' feeds. |
 | AI image edit, face crop, GIF search | yes | not seen | yes (GIF search) | **planned**, with your own key, as optional helpers. |
-| Watched accounts, groups, mutes, sounds | yes | yes | not seen | **partly**. Watchlists, groups and mutes are in `feeds/`. Sounds and chat rooms are out of scope. |
+| Watched accounts, groups, mutes, sounds | yes | yes | not seen | **done** for watchlists, groups and mutes, edited in the Feed panel. Sounds and chat rooms are out of scope. |
 | Copy-trade tasks and signal presets | not seen | yes | not seen | Not planned. This is a launcher, not a trading bot. |
 
 ## Speed
@@ -113,8 +113,8 @@ through uxento, but it is an inference from one transaction, not something uxent
 
 ## Planned, in order
 
-1. Wire `feeds/` into the launch page: a feed card with a "prepare" button. Launch stays a click
-   plus a typed confirmation.
+1. Radar: read each tracked coin's metadata links, so a feed card can show who already launched
+   off the same post (the index and the lookup are built; the scanner does not record links yet).
 2. Buy the pair's asset from SOL as its own step (`multi_hop_swap`), so a quote-asset dev buy does
    not need a trip to another app.
 3. PumpSwap-side cashback claim; import an existing key into the local wallet file.

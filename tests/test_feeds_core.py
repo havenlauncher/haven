@@ -183,6 +183,7 @@ def test_heuristic_names_come_from_the_post():
 
 
 def test_launch_draft_carries_images_with_rights_warning_links_and_radar_placeholder(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)     # no key: names are the heuristic, no network
     def no_network(*a, **k):
         raise AssertionError("a draft must not touch the network")
     monkeypatch.setattr(socket, "create_connection", no_network)
@@ -236,6 +237,34 @@ def test_radar_tie_in_is_filled_later_without_mutating_the_draft():
         draft_from_text("")
 
 
+def test_draft_names_come_from_the_launcher_suggester(monkeypatch):
+    """One suggester for Prepare and for drafts: heuristic without a key, the model with one."""
+    import feeds.draft as draft_mod
+    suggest = draft_mod.suggest
+    assert draft_mod.heuristic is suggest.heuristic and draft_mod.ticker_for is suggest.ticker_for
+    p = post(author="alice", text='They named it "Moon Dog" lol', media=[Media("https://img/a.jpg"), Media("/media/telegram/x")])
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(suggest, "claude", lambda *a: pytest.fail("no key: the model must not be called"))
+    assert launch_draft(p)["engine"] == "heuristic"
+    seen = {}
+
+    def fake_model(body, images):
+        seen.update(body=body, images=images)
+        return [{"name": "Moon Dog", "ticker": "MOONDOG", "description": "A dog was named."}]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(suggest, "claude", fake_model)
+    d = launch_draft(p)
+    assert d["engine"] == suggest.MODEL and d["form"]["name"] == "Moon Dog" and d["form"]["image_url"] == ""
+    assert "@alice" in seen["body"] and seen["images"][0] == "https://img/a.jpg"
+
+    def broken(*a):
+        raise RuntimeError("model down")
+    monkeypatch.setattr(suggest, "claude", broken)
+    d = launch_draft(p)                                         # falls back, says so, still a draft
+    assert d["engine"] == "heuristic" and d["suggestions"][0]["name"] == "Moon Dog"
+    assert any("used heuristic" in w for w in d["warnings"]) and d["sends_anything"] is False
+
+
 # ------------------------------------------------------------------ settings / wiring
 ENV = {"X_BEARER_TOKEN": "AAAAsecretbearer", "TELEGRAM_BOT_TOKEN": "123:secretbot", "FEEDS_WEBHOOK_SECRET": "hunter2hunter2",
        "X_FEED_MODE": "POLL", "X_DAILY_POST_CAP": "50", "LAUNCHER_PORT": "9000", "FEEDS_DATA_DIR": "/tmp/feeds-test"}
@@ -263,14 +292,17 @@ def test_build_adapters_only_for_sources_with_credentials():
 
 
 def test_module_is_standalone_and_uses_no_scraping_surface():
-    """feeds/ must not import the launcher yet, and must only talk to official API hosts."""
+    """feeds/ may use the launcher's settings and suggester and nothing else of it (no transaction
+    code, no web, radar or autosell), and must only talk to official API hosts."""
     hosts = set()
     for name in os.listdir(os.path.join(REPO, "feeds")):
         if not name.endswith(".py"):
             continue
         with open(os.path.join(REPO, "feeds", name), encoding="utf-8") as f:
             src = f.read()
-        assert not re.search(r"^\s*(from|import)\s+(launcher|web|radar|autosell)\b", src, re.M), name
+        assert not re.search(r"^\s*(from|import)\s+(web|radar|autosell)\b", src, re.M), name
+        for mod, what in re.findall(r"^\s*(?:from|import)\s+(launcher[\w.]*)(?:\s+import\s+(\w+))?", src, re.M):
+            assert mod in ("launcher.config", "launcher.suggest") or (mod, what) == ("launcher", "suggest"), (name, mod, what)
         assert not re.search(r"(?i)\b(auth_token|ct0|guest_token|x-csrf-token|selenium|playwright)\b", src), name
         hosts |= set(re.findall(r'"https://([a-z0-9.-]+)', src))
     assert hosts <= {"api.x.com", "api.telegram.org", "t.me", "x.com", "my.telegram.org", "example.org"}, hosts

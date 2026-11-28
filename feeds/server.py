@@ -28,9 +28,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from .config import LOOPBACK, Settings, redact
-from .draft import draft_from_text, launch_draft
+from .draft import attach_same_post_launches, draft_from_text, launch_draft
 from .hub import FeedHub
-from .models import Post
+from .models import Post, canonical_key
 from .watchlist import Watchlist
 from .webhook import posts_from_body
 
@@ -47,13 +47,17 @@ class HttpError(Exception):
 
 
 class FeedServer:
-    def __init__(self, hub: FeedHub, settings: Settings, watchlist: Watchlist | None = None, runner=None):
+    def __init__(self, hub: FeedHub, settings: Settings, watchlist: Watchlist | None = None, runner=None,
+                 same_post=None):
+        """`same_post` = optional radar lookup: same_post_key -> list of launch rows, or None when
+        there is no radar data to answer from (see radar/samepost.py)."""
         if not settings.is_loopback() and not settings.webhook_secret:
             raise ValueError("FEEDS_HOST is not loopback: set FEEDS_WEBHOOK_SECRET before exposing the feed")
         self.hub = hub
         self.settings = settings
         self.watchlist = watchlist or hub.watchlist
         self.runner = runner
+        self.same_post = same_post
         self.closing = threading.Event()
         self.httpd = ThreadingHTTPServer((settings.host, settings.port), _make_handler(self))
         self.httpd.daemon_threads = True
@@ -92,21 +96,41 @@ class FeedServer:
             raise HttpError(400, "limit and after must be integers") from None
         posts = self.hub.recent(limit=limit, source=one("source"), q=one("q"), after=after,
                                 matched_only=one("matched") in ("1", "true"))
-        return {"posts": [p.to_dict() for p in posts], "last_seq": self.hub.last_seq}
+        return {"posts": [self.post_dict(p) for p in posts], "last_seq": self.hub.last_seq}
+
+    def _same_post(self, key: str):
+        """Radar rows for coins that link this post. None = no lookup, no key, or no radar data."""
+        if not (self.same_post and key):
+            return None
+        try:
+            return self.same_post(key)
+        except Exception:  # noqa: BLE001  a broken radar log must not break the feed
+            return None
+
+    def post_dict(self, post: Post) -> dict:
+        """The Post shape, plus `same_post_count` when radar can say how many coins link this post."""
+        d = post.to_dict()
+        rows = self._same_post(canonical_key(post.url))
+        if rows is not None:
+            d["same_post_count"] = len(rows)
+        return d
 
     def draft(self, body: dict) -> dict:
         if body.get("id"):
             post = self.hub.get(str(body["id"]))
             if post is None:
                 raise HttpError(404, "no such post in the feed (it may have aged out)")
-            return launch_draft(post)
-        if isinstance(body.get("post"), dict):
-            return launch_draft(Post.from_dict(body["post"]))
-        if body.get("text") or body.get("images"):
+            d = launch_draft(post)
+        elif isinstance(body.get("post"), dict):
+            d = launch_draft(Post.from_dict(body["post"]))
+        elif body.get("text") or body.get("images"):
             images = body.get("images") if isinstance(body.get("images"), list) else []
-            return draft_from_text(str(body.get("text") or ""), url=str(body.get("url") or ""),
-                                   author=str(body.get("author") or ""), images=images)
-        raise HttpError(400, "give id, post, or text")
+            d = draft_from_text(str(body.get("text") or ""), url=str(body.get("url") or ""),
+                                author=str(body.get("author") or ""), images=images)
+        else:
+            raise HttpError(400, "give id, post, or text")
+        rows = self._same_post(d.get("same_post_key") or "")
+        return d if rows is None else attach_same_post_launches(d, rows)
 
     def webhook(self, body, feed: str) -> dict:
         try:
@@ -311,7 +335,7 @@ def _make_handler(app: FeedServer):
         def _event(self, post: Post, sent: int) -> int:
             if post.seq <= sent:
                 return sent
-            data = json.dumps(post.to_dict())
+            data = json.dumps(app.post_dict(post))
             self.wfile.write(f"id: {post.seq}\nevent: post\ndata: {data}\n\n".encode("utf-8"))
             return post.seq
 
