@@ -21,7 +21,12 @@ from . import pumptx as T
 
 DEFAULT_PRIORITY_SOL = 0.0001
 DEFAULT_CU_LIMIT = 300_000
-PLACEHOLDER_URI = "https://ipfs.io/ipfs/bafkreiplaceholderplaceholderplaceholderplaceholder00"
+# Shown before every create (CLI + local UI). pump.fun's block0 fee applies to buys from wallets other
+# than the dev wallet in the creation block. This launcher only ever buys from the dev wallet, inside
+# the create transaction itself, so there is nothing here that the fee applies to.
+BLOCK0_NOTICE = ("Buying from other wallets in the creation block pays pump's block0 fee from Dec 4. "
+                 "Buy from your dev wallet, transparently.")
+PLACEHOLDER_URI ="https://ipfs.io/ipfs/bafkreiplaceholderplaceholderplaceholderplaceholder00"
 
 
 def validate(v: dict) -> tuple[dict, list[str]]:

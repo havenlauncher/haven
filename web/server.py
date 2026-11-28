@@ -92,7 +92,7 @@ def get_config():
     return {"project": config.PROJECT_NAME, "defaults": DEFAULTS, "max_dev_buy": config.MAX_DEV_BUY,
             "model_names": bool(os.environ.get("ANTHROPIC_API_KEY")), "model": suggest.MODEL,
             "pinata": meta.have_pinata(), "grind": grind.status(), "rpc": config.rpc_label(),
-            "fee_hook": T.fees.settings()["enabled"]}
+            "fee_hook": T.fees.settings()["enabled"], "block0_notice": create.BLOCK0_NOTICE}
 
 
 @app.get("/wallets")

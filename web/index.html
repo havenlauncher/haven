@@ -103,6 +103,7 @@ a{color:var(--blue)}
 
 <section>
   <h2>4 · Variants — each from its own fresh wallet, each launch a separate click</h2>
+  <div class="small warn" id="block0Notice" style="margin-bottom:8px"></div>
   <div class="row small" style="margin-bottom:8px">
     <span class="dim" id="walletMsg"></span>
     <button class="shrink" id="newWallet">new local wallet</button>
@@ -238,7 +239,7 @@ ${tail?`<span class="dim">${esc(tail)}</span>`:""}
       const w = WALLETS.find(w=>w.id===v.wallet);
       if (!w) return;
       const as = settings().autosell;
-      const msg = `LAUNCH ${v.name} ($${v.ticker})\nfrom wallet #${w.id} ${w.pubkey}\ndev buy ${v.dev_buy||0} SOL\nautosell: ${as.enabled?(as.dry?"DRY ":"LIVE ")+as.delay+"s":"off"}\n\nThis sends a real mainnet transaction. Type LAUNCH to confirm.`;
+      const msg = `LAUNCH ${v.name} ($${v.ticker})\nfrom wallet #${w.id} ${w.pubkey}\ndev buy ${v.dev_buy||0} SOL\nautosell: ${as.enabled?(as.dry?"DRY ":"LIVE ")+as.delay+"s":"off"}\n\n${CFG.block0_notice||""}\n\nThis sends a real mainnet transaction. Type LAUNCH to confirm.`;
       if (prompt(msg) !== "LAUNCH") return;
       const r = await api("/launch", {confirm:"LAUNCH", variant, wallet_index: v.wallet, dev_buy_sol: v.dev_buy||0, ...settings()}, {"X-Launch-Token": TOKEN});
       if (r.ok){ v.launched = `${r.mint} · ${r.pump_url}`; alert("LAUNCHED\n"+r.pump_url); }
@@ -316,6 +317,7 @@ $("#grindBtn").onclick = async () => { const g = await api("/grind"); await api(
   $("#prio").value = d.priority_sol; $("#cu").value = d.cu_limit;
   $("#asDelay").value = d.autosell.delay; $("#asSlip").value = d.autosell.slippage;
   $("#asDry").value = d.autosell.dry ? "1" : "0";
+  $("#block0Notice").textContent = CFG.block0_notice ? "! " + CFG.block0_notice + " This launcher buys only from the dev wallet, inside the create transaction." : "";
   $("#cfgPill").innerHTML = `rpc <i>${esc(CFG.rpc)}</i> · names <i>${CFG.model_names?esc(CFG.model):"heuristic"}</i> · pinata <i>${CFG.pinata?"on":"off"}</i> · max dev buy <i>${CFG.max_dev_buy}</i> · fee hook <i>${CFG.fee_hook?"ON":"off"}</i>`;
   await loadWallets(1); renderVars(); loadLog(); pollGrind(); setInterval(pollGrind, 4000);
 })();

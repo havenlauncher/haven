@@ -87,6 +87,8 @@ def cmd_upload(a) -> int:
 
 def cmd_create(a) -> int:
     v = _variant(a)
+    print(f"NOTICE: {create.BLOCK0_NOTICE}")
+    print("        This launcher buys only from the dev wallet, inside the create transaction.\n")
     if a.offline:
         res = create.build_offline(v, uri=a.uri, priority_sol=a.priority, cu_limit=a.cu_limit)
         _print_info(res["info"], a.verbose)
@@ -136,6 +138,7 @@ def cmd_create(a) -> int:
     tick = res["v"]["ticker"]
     print(f"\nThis sends a REAL transaction on {config.rpc_label()} RPC from wallet #{a.wallet} ({user}).")
     print("It cannot be undone. You are responsible for what you launch.")
+    print(create.BLOCK0_NOTICE)
     typed = input(f'Type the ticker "{tick}" to confirm: ').strip()
     if typed != tick:
         print("Not confirmed. Nothing was sent.")

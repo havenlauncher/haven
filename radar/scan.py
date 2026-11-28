@@ -8,6 +8,8 @@ transactions and reports what the launch looked like:
   - how much outside SOL came in during the first slots, from how many wallets
   - how many of those transactions carried several buyers at once (multi-wallet bundles)
   - whether the dev wallet co-signed with the "outside" buyers (dev and buyers are one operator)
+  - block0: which wallets other than the creator bought in the creation slot itself, how much SOL
+    and supply they took, and whether that is exposed to pump's block0 fee (see radar/block0.py)
   - whether those first-slot wallets later sold together, and when the dev sold
   - market cap (in SOL) at fixed checkpoints, and the peak
 
@@ -15,6 +17,7 @@ It never signs, never sends, and needs no keys. Output is public on-chain data o
 
   python -m radar                 # run until stopped, log to <data dir>/radar.jsonl
   python -m radar --report        # summarise the log
+  python -m radar --report --json # block0 analysis of every logged launch, one JSON object per line
 
 The public RPC websocket is heavily rate-limited; use your own endpoint (LAUNCHER_RPC_URL /
 LAUNCHER_WS_URL) for anything beyond a quick look.
@@ -34,6 +37,8 @@ import websockets
 
 from launcher import config
 from launcher import solrpc as s
+
+from . import block0
 
 WS_URL = config.WS_URL
 rpc = s.Rpc(url=config.RPC_URL, cache=False)
@@ -232,9 +237,13 @@ def backfill_and_score(c: Coin, a) -> None:
         before = page[-1]["signature"]
         if page[-1]["slot"] <= c.slot0 or len(page) < 1000:
             break
+    reached_create = bool(sigs) and (sigs[-1]["slot"] <= c.slot0 or any(x["signature"] == c.sig for x in sigs))
     sigs = sorted([x for x in sigs if not x.get("err")], key=lambda x: x["slot"])
+    # the create transaction's own slot is the authoritative block0 (the websocket slot is the fallback)
+    c.slot0 = next((x["slot"] for x in sigs if x["signature"] == c.sig), c.slot0)
     early = [x for x in sigs if x["slot"] - c.slot0 <= 2]
     first_slot = []
+    raw_txs = []   # full signer lists + trades, for the block0 analysis
     for x in early[:40]:
         tx = call("getTransaction", [x["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1, "commitment": "confirmed"}])
         if not tx:
@@ -242,6 +251,9 @@ def backfill_and_score(c: Coin, a) -> None:
         signers = [k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"] if k.get("signer")]
         evs = s.tx_events(tx)
         trades = [e for e in evs if e["event"] == "TradeEvent" and e.get("mint") == c.mint]
+        raw_txs.append({"sig": x["signature"], "slot": x["slot"], "signers": signers,
+                        "trades": [{"user": e["user"], "is_buy": bool(e["is_buy"]), "sol_amount": int(e["sol_amount"]),
+                                    "token_amount": int(e.get("token_amount") or 0)} for e in trades]})
         if x["signature"] not in c.seen_sigs:
             c.seen_sigs.add(x["signature"])
             for e in trades:
@@ -253,6 +265,14 @@ def backfill_and_score(c: Coin, a) -> None:
                            "has_dev": c.dev in signers})
     c.trades.sort(key=lambda r: (r["slot"] or 0, r["dt"]))
     row = score(c, first_slot)
+    n_block0 = sum(1 for x in sigs if x["slot"] == c.slot0)
+    b0 = block0.analyze(c.dev, c.slot0, raw_txs, bps=getattr(a, "block0_fee_bps", None), created_at=c.t0,
+                        total_supply=c.ev.get("token_total_supply"),
+                        complete=reached_create and n_block0 == sum(1 for r in raw_txs if r["slot"] == c.slot0))
+    row["block0"] = b0
+    row["block0_fee_exposed"] = b0["block0_fee_exposed"]
+    if b0["block0_fee_exposed"]:
+        row["flags"].append("block0-outside-buy")
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
@@ -260,6 +280,7 @@ def backfill_and_score(c: Coin, a) -> None:
         f"{row['slot0_outside_sol']:.1f} SOL from {row['slot0_outside_wallets']} wallets in {row['slot0_multi_txs']} multi-buyer txs · "
         f"dev sell: {'none seen' if row['dev_sell_dt'] is None else str(row['dev_sell_dt']) + 's'} · "
         f"peak: {'no trades seen' if row['peak_mc_sol'] is None else str(row['peak_mc_sol']) + ' SOL mc at +' + str(row['peak_dt']) + 's'}")
+    log(f"   {block0.summary(b0)}")
 
 
 def score(c: Coin, first_slot: list[dict]) -> dict:
@@ -365,12 +386,21 @@ async def classify(ev: dict, dev_trade: dict | None, slot: int, t: float, sig: s
     await track(Coin(ev, slot, t - 0.05, sig, why), a)
 
 
-def report() -> None:
+def report(as_json: bool = False) -> None:
     if not os.path.exists(LOG):
         print(f"no log yet at {LOG}: run `python -m radar` first")
         return
     with open(LOG, encoding="utf-8") as f:
         rows = [json.loads(line) for line in f if line.strip()]
+    bps = block0.fee_bps()   # rows logged before the rate was set are re-estimated at today's BLOCK0_FEE_BPS
+    for r in rows:
+        if r.get("block0"):
+            r["block0"] = block0.reprice(r["block0"], bps)
+    if as_json:
+        for r in rows:
+            print(json.dumps({"mint": r["mint"], "symbol": r.get("symbol"), "dev": r.get("dev"), "t": r.get("t"),
+                              "block0_fee_exposed": r.get("block0_fee_exposed"), "block0": r.get("block0")}))
+        return
     print(f"{len(rows)} tracked launches in {LOG}")
     groups = {
         "dev co-signed with first-slot buyers": [r for r in rows if r.get("dev_cosigned_bundle")],
@@ -378,6 +408,7 @@ def report() -> None:
         "outside SOL >= 8 in the first slots": [r for r in rows if r["slot0_outside_sol"] >= 8],
         "custom metadata host, no bundle": [r for r in rows if "custom-uri" in r["why"] and r["slot0_outside_sol"] < 8],
         "dev sold within 30 s": [r for r in rows if "fast-dev-sell" in r.get("flags", [])],
+        "block0 fee exposed (non-dev buys in the creation slot)": [r for r in rows if r.get("block0_fee_exposed")],
     }
     for g, rs in groups.items():
         print(f"\n== {g}: {len(rs)}")
@@ -387,12 +418,19 @@ def report() -> None:
         ds = [r["dev_sell_dt"] for r in rs if r.get("dev_sell_dt") is not None]
         if ds:
             print(f"   dev sold in {len(ds)}/{len(rs)}, median {statistics.median(ds):.1f} s after the create")
+        if g.startswith("block0") and rs:
+            bs = [r["block0"] for r in rs]
+            print(f"   {sum(b['outside_sol'] for b in bs):.2f} SOL from {sum(b['outside_wallets'] for b in bs)} wallets · "
+                  f"co-signed with the dev in {sum(1 for b in bs if b['cosigned_with_dev'])}/{len(bs)} · fee {bs[-1]['fee_rate']}"
+                  + ("" if bs[-1]["est_fee_sol"] is None else f", est. {sum(b['est_fee_sol'] or 0 for b in bs):.4f} SOL total"))
     print("\nlast 15:")
     for r in rows[-15:]:
         print(f"  {time.strftime('%H:%M', time.localtime(r['t']))} {str(r['symbol'])[:10]:10} {r['mint'][:6]} "
               f"first-slot {r['slot0_outside_sol']:5.1f} SOL / {r['slot0_outside_wallets']} wallets · "
               f"flags {','.join(r.get('flags', [])) or 'none'} · peak "
               + ("n/a" if r['peak_mc_sol'] is None else f"{r['peak_mc_sol']} SOL @ {r['peak_dt']}s"))
+        if r.get("block0"):
+            print(f"        {block0.summary(r['block0'])}")
 
 
 def main() -> None:
@@ -401,10 +439,17 @@ def main() -> None:
     ap.add_argument("--min-bundle", type=float, default=5.0, help="outside SOL at ~1s that makes a launch tracked")
     ap.add_argument("--window", type=int, default=180, help="seconds to record each tracked coin")
     ap.add_argument("--report", action="store_true", help="summarise the log and exit")
+    ap.add_argument("--json", action="store_true", help="with --report: print the block0 analysis per launch as JSON lines")
     a = ap.parse_args()
+    try:
+        a.block0_fee_bps = block0.fee_bps()   # BLOCK0_FEE_BPS; None = rate not announced
+    except ValueError as e:
+        ap.error(str(e))
     if a.report:
-        report()
+        report(a.json)
         return
+    log(f"block0 fee rate: {block0.rate_label(a.block0_fee_bps)}"
+        + ("" if a.block0_fee_bps is not None else " (set BLOCK0_FEE_BPS once pump.fun publishes it)"))
     try:
         asyncio.run(main_loop(a))
     except KeyboardInterrupt:

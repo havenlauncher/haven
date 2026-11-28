@@ -9,7 +9,10 @@ you exactly what it will do, simulates it, and sends it only when you explicitly
   third-party transaction builder and no deploy fee from this project.
 - **One coin, one wallet.** One dev wallet signs one create, with an optional dev buy in the same
   transaction. Nothing else.
-- **Radar included.** A read-only scanner that flags bundled and co-signed launches.
+- **No pump.fun login.** No account, no email, no browser wallet sign-in. See
+  [No pump.fun login needed](#no-pumpfun-login-needed).
+- **Radar included.** A read-only scanner that flags bundled and co-signed launches, and who
+  bought in the creation block ([block0 fee](#block0-fee)).
 
 > Status: early. Read the [disclaimer](#disclaimer) and run a dry run before anything else.
 
@@ -22,6 +25,52 @@ This project deliberately has no code for, and will not accept contributions add
 - cloning or impersonating existing coins or people
 - mixer or hop funding of dev wallets
 - scrapers for other products' private feeds
+
+## No pump.fun login needed
+
+The launcher never touches the pump.fun website. It builds a `create_v2` instruction for the pump
+program, signs it with a key that lives on your machine, and submits it through the RPC endpoint
+you configure. That means:
+
+- no pump.fun account, no email login, and no browser wallet sign-in
+- nothing here depends on which sign-in methods the pump.fun website offers, so it keeps working
+  when Phantom sign-in is removed from the site
+- the coin is created by the same on-chain program the website uses, so it is listed on pump.fun
+  like any other coin (`https://pump.fun/coin/<mint>`)
+
+Anything that does need a pump.fun account (editing a profile, posting comments, livestreams) is
+out of scope: do that on the website, with whatever login it offers.
+
+## block0 fee
+
+pump.fun has announced a "block0 fee" starting 4 December 2026. As announced:
+
+- a wallet **other than the dev wallet** that buys in the same block (slot) the coin is created
+  in pays an extra fee on that buy
+- buys from the **dev wallet** in that block are not charged
+- the rate has not been published, and pump.fun has said the fee may later extend to the blocks
+  right after the creation block
+
+How this project handles it:
+
+- **Launcher.** The only buy it can make is the optional dev buy, from the dev wallet, inside the
+  create transaction. That buy is not subject to the fee as announced. There is no feature for
+  buying from other wallets in the creation block, and none will be added (see
+  [What it does not do](#what-it-does-not-do)). The CLI and the UI show this notice before every
+  create: "Buying from other wallets in the creation block pays pump's block0 fee from Dec 4. Buy
+  from your dev wallet, transparently."
+- **Radar.** Every tracked launch gets a `block0` analysis: the wallets other than the creator
+  that bought in the creation slot, the SOL they spent and the share of supply they took, whether
+  the dev wallet co-signed any of those buys, and a `block0_fee_exposed` flag. See
+  [Radar](#4-radar-read-only) for the fields.
+- **Rate.** `BLOCK0_FEE_BPS` is unset by default and the radar reports `rate TBA`. Set it (in
+  basis points) once pump.fun publishes the rate and the radar adds `est_fee_sol`, computed as
+  rate x SOL spent by non-dev buys in the creation slot. pump.fun has not published the exact base
+  the fee is charged on, so that number is an estimate.
+
+This section reflects the announcement, not on-chain behaviour that has been tested here. If the
+final rules differ, the radar's `block0` facts (who bought, how much, co-signed or not) stay
+valid; only the fee estimate depends on the rules.
 
 ## Safety model
 
@@ -92,12 +141,30 @@ _Screenshots to be added: `docs/screenshots/ui.png`, `docs/screenshots/simulate.
 ```bash
 python -m radar            # watch new launches, log flagged ones to .local/radar.jsonl
 python -m radar --report   # summarise the log
+python -m radar --report --json   # block0 analysis per logged launch, one JSON object per line
 ```
 
 Flags per launch: `custom-uri`, `bundleN` (outside SOL in the first second), `multi-buyer-tx`,
 `dev-cosigned-bundle` (the dev wallet signed together with the "outside" buyers),
-`cosigned-exit`, `fast-dev-sell`. It never signs or sends and needs no keys. The public RPC
-websocket is too rate-limited for continuous use; set your own endpoint.
+`cosigned-exit`, `fast-dev-sell`, `block0-outside-buy`. It never signs or sends and needs no
+keys. The public RPC websocket is too rate-limited for continuous use; set your own endpoint.
+
+Each logged launch also carries `block0_fee_exposed` and a `block0` object (see
+[block0 fee](#block0-fee)):
+
+| Field | |
+|---|---|
+| `slot` | Slot of the create transaction. |
+| `complete` | `false` if not every transaction in that slot could be fetched. |
+| `wallets` | One entry per non-creator wallet that bought in that slot: `wallet`, `buys`, `sol`, `tokens`, `pct_supply`, `cosigned_with_dev`. |
+| `outside_wallets`, `outside_buy_txs` | Count of those wallets, and of the transactions carrying their buys. |
+| `outside_sol`, `outside_pct_supply` | Total SOL they spent and share of total supply they took. |
+| `dev_buy_sol`, `dev_pct_supply` | The creator's own buy in that slot (not charged, as announced). |
+| `cosigned_with_dev`, `cosigned_wallets` | Whether the dev wallet signed a transaction carrying a non-creator buy, and for how many wallets. |
+| `block0_fee_exposed` | `true` if any non-creator wallet bought in the creation slot. |
+| `fee_bps`, `fee_rate` | `BLOCK0_FEE_BPS`, or `null` / `"rate TBA"` when unset. |
+| `fee_in_effect` | Whether the coin was created on or after 2026-12-04 (UTC). |
+| `est_fee_sol` | Estimated fee when a rate is set, otherwise `null`. |
 
 ### 5. Autosell (optional, off by default)
 
@@ -130,6 +197,7 @@ All settings come from environment variables or a local `.env` file (git-ignored
 | `LAUNCHER_MINT_SUFFIX` | `pump` | Vanity suffix for the mint pool. |
 | `LAUNCHER_SIM_PROXY` | from chain | Funded public address used as the simulated payer when the dev wallet is empty. |
 | `LAUNCHER_FEE_LAMPORTS`, `LAUNCHER_FEE_RECIPIENT` | `0`, unset | Fee hook, off. |
+| `BLOCK0_FEE_BPS` | unset (`rate TBA`) | pump.fun block0 fee rate in basis points, used only by the radar's estimate. |
 
 ## How the transaction is built
 
@@ -163,7 +231,7 @@ default recipient, and amounts above 0.05 SOL are refused.
 launcher/   core: config, RPC client + IDL decoder, transaction builder, metadata upload,
             wallets, vanity mint pool, fee hook, CLI (python -m launcher)
 web/        local UI (python -m web), 127.0.0.1 only
-radar/      read-only bundle / co-sign scanner (python -m radar)
+radar/      read-only bundle / co-sign / block0 scanner (python -m radar)
 autosell/   optional dev-wallet sell (python -m autosell), off by default
 tests/      offline tests: no network, no keys
 scripts/    rename.py (placeholder -> project name)
@@ -177,7 +245,8 @@ python -m pytest -q
 ```
 
 The tests are offline. They check the transaction shape, the send gates, the fee hook default,
-and that wallet secrets never appear in any public view.
+that wallet secrets never appear in any public view, and the radar's block0 analysis on synthetic
+transactions.
 
 ## Third-party material
 
