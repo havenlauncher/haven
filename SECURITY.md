@@ -8,14 +8,19 @@ This is a local tool. There is no backend, no account, and no hosted signer.
   `<data dir>/wallets.json` (default `./.local/`, git-ignored). The file is plain JSON, protected
   only by your operating system account. Use a dedicated wallet per launch and keep only what
   that launch needs in it.
-- **Keys are read in one place.** `launcher/wallets.py: keypair()` is called only from the
-  confirmed send path in `launcher/create.py`, after the pre-send simulation has passed.
+- **Keys are read in one place.** `launcher/wallets.py: keypair()` is called only from the two
+  confirmed send paths, `launcher/create.py: launch()` (a create) and `launcher/ops.py: execute()`
+  (fee claims, fee splits, closing empty token accounts, sweeps), each after its pre-send
+  simulation has passed.
   `autosell` takes keys from a hidden prompt (or a file you manage) and keeps them in memory only.
 - **No endpoint returns a secret.** The local UI's routes return public keys, balances, and
   counts. The offline tests assert this.
-- **Nothing is sent without explicit confirmation.** CLI: `--send` plus typing the ticker.
-  UI: per-process page token, same-origin check, `confirm: "LAUNCH"`, a passing simulation, and a
-  single-launch lock.
+- **Nothing is sent without explicit confirmation.** CLI: `--send` plus typing the ticker (create),
+  `CLAIM` / `CLOSE` / `FINAL` (fee and account tools), or the full destination address a second
+  time (sweep). UI: per-process page token, same-origin check, the same typed text in the request
+  body, a passing simulation, and a single-send lock.
+- **A sweep has no default destination.** The address is typed by you each time and is never
+  stored. There is no feature that spreads funds across wallets or routes them through hops.
 - **The UI binds to 127.0.0.1.** It has no authentication beyond the page token because it is
   not meant to be reachable from anywhere else. Do not put it behind a tunnel, a reverse proxy,
   or `0.0.0.0`.

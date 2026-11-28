@@ -22,7 +22,7 @@ dev = ["pytest==9.1.1", "httpx==0.28.1"]
 packages = ["launcher", "radar", "autosell", "web"]
 
 [tool.setuptools.package-data]
-launcher = ["idl/*.json"]
+launcher = ["idl/*.json", "data/*.json"]
 web = ["*.html"]
 
 [tool.pytest.ini_options]

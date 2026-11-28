@@ -55,7 +55,7 @@ a{color:var(--blue)}
 <body>
 <header>
   <b>__APP_NAME__</b>
-  <span class="pill">pump.fun create_v2 · direct · keys stay on this machine · one coin per click</span>
+  <span class="pill">pump.fun create_v2 · direct · keys stay on this machine · one coin per click · SOL, USDC, listed and pump-coin pairs</span>
   <span class="pill" id="cfgPill"></span>
   <span class="pill" id="grindPill"></span>
 </header>
@@ -94,6 +94,17 @@ a{color:var(--blue)}
     <div><label>vanity …pump mint</label><div class="chk"><input type="checkbox" id="vanity" checked> use pool <button id="grindBtn" class="shrink small">grind 3</button></div></div>
   </div>
   <div class="row">
+    <div><label>pair (quote asset) · SOL is the default</label>
+      <div class="row"><input id="pair" list="pairList" value="SOL" placeholder="SOL, USDC, a listed symbol, or any pump coin mint"><button class="shrink" id="pairBtn">check</button></div>
+      <datalist id="pairList"></datalist></div>
+    <div><label>creator / fee wallet address (optional)</label><input id="optCreator" placeholder="default: the dev wallet"></div>
+    <div><label>creator fee bps (custom pairs only, 0 = standard)</label><input id="optFee" type="number" step="5" min="0" value="0"></div>
+    <div><label>pump create options</label>
+      <div class="chk"><input type="checkbox" id="optHolder"> holder rewards (permanent)</div>
+      <div class="chk"><input type="checkbox" id="optMayhem"> mayhem mode (SOL / USDC only)</div></div>
+  </div>
+  <div id="pairMsg" class="small dim" style="margin-top:4px">A non-SOL pair cannot be changed after the create. The dev buy is then in the pair's asset and the dev wallet must already hold it: nothing is swapped for you.</div>
+  <div class="row">
     <div><label>autosell after launch (optional, off)</label><div class="chk"><input type="checkbox" id="asOn"> sell this wallet's own dev buy</div></div>
     <div><label>autosell delay (s)</label><input id="asDelay" type="number" step="0.5" min="0"></div>
     <div><label>autosell slippage %</label><input id="asSlip" type="number" step="5" min="1" max="95"></div>
@@ -109,6 +120,19 @@ a{color:var(--blue)}
     <button class="shrink" id="newWallet">new local wallet</button>
   </div>
   <div class="grid3" id="vars"></div>
+</section>
+
+<section>
+  <h2>5 · Wallet tools — creator fees, empty token accounts, sweep (every button simulates first)</h2>
+  <div class="row small" style="margin-bottom:6px">
+    <button class="shrink" id="toolsLoad">load balances + claimable fees</button>
+    <span class="dim">sweep destination (typed by you, never saved):</span>
+    <input id="sweepTo" placeholder="destination address">
+    <div class="chk shrink"><input type="checkbox" id="sweepTokens"> include tokens</div>
+  </div>
+  <div id="tools" class="small dim">not loaded</div>
+  <div class="sim" id="toolsOut" hidden></div>
+  <div class="small dim" style="margin-top:6px">Fee splits, claims for a separate fee wallet, quote-asset fees and cashback are on the command line: <code>python -m launcher fees --help</code>.</div>
 </section>
 
 <section>
@@ -134,6 +158,9 @@ async function api(path, body, extraHeaders){
 function settings(){
   return {priority_sol: parseFloat($("#prio").value)||0, cu_limit: parseInt($("#cu").value)||300000,
           provider: $("#prov").value, use_vanity: $("#vanity").checked,
+          options: {quote: $("#pair").value.trim() || "SOL", creator: $("#optCreator").value.trim(),
+                    creator_fee_bps: parseInt($("#optFee").value)||0, holder_reward: $("#optHolder").checked,
+                    mayhem: $("#optMayhem").checked},
           autosell: {enabled: $("#asOn").checked, delay: parseFloat($("#asDelay").value)||0,
                      slippage: parseFloat($("#asSlip").value)||30, dry: $("#asDry").value==="1"}};
 }
@@ -168,7 +195,7 @@ function renderVars(){
       <label>metadataUri (upload, or paste one)</label>
       <div class="row"><input data-k="metadata_uri" value="${esc(v.metadata_uri||"")}"><button class="shrink" data-act="meta">upload</button></div>
       <div class="row"><div><label>dev wallet</label><select data-k="wallet">${walletOptions(v.wallet)}</select></div>
-        <div class="shrink" style="width:110px"><label>dev buy SOL</label><input data-k="dev_buy" type="number" step="0.01" min="0" value="${v.dev_buy??0}"></div></div>
+        <div class="shrink" style="width:110px"><label>dev buy (pair asset)</label><input data-k="dev_buy" type="number" step="0.01" min="0" value="${v.dev_buy??0}"></div></div>
       <div class="row" style="margin-top:8px"><button data-act="sim">Simulate</button></div>
       <div class="sim" id="sim${s}" ${v.simHtml?"":"hidden"}>${v.simHtml||""}</div>
       <div style="margin-top:8px"><button class="launch" data-act="launch" ${launchReady(s)?"":"disabled"}>LAUNCH ${s}</button>
@@ -189,7 +216,18 @@ function launchWhy(s){
   return "ready · one click = one coin from this wallet";
 }
 function launchReady(s){ return launchWhy(s).startsWith("ready"); }
-function simKey(s){ const v=V[s]; return JSON.stringify([v.name,v.ticker,v.metadata_uri,v.wallet,v.dev_buy,settings().priority_sol,settings().cu_limit]); }
+function simKey(s){ const v=V[s]; return JSON.stringify([v.name,v.ticker,v.metadata_uri,v.wallet,v.dev_buy,settings().priority_sol,settings().cu_limit,settings().options]); }
+function devBuyLine(d){
+  if (!d) return "";
+  if (!d.asset || d.asset==="SOL") return `dev buy ${d.ui_tokens.toLocaleString()} tokens (${d.pct_supply}% supply) max ${d.max_sol_cost} SOL\n`;
+  return `dev buy: spend ${d.spend} ${esc(d.asset)} for ≈ ${d.ui_tokens.toLocaleString()} tokens (${d.pct_supply}% supply)${d.sim_ui_tokens!=null?` · sim bought ${d.sim_ui_tokens.toLocaleString()}`:""} · wallet holds ${d.wallet_quote} ${esc(d.asset)}\n`;
+}
+function pairLine(x){
+  const p = x.pair || {}, c = x.sim_create;
+  let s = `pair ${esc(p.symbol||"SOL")} (${esc(p.source||"sol")})`;
+  if (c) s += ` · creator ${esc(c.creator)} · creator fee ${c.creator_fee_bps} bps · depth ${c.depth}${c.is_holder_reward?" · HOLDER REWARDS":""}${c.is_mayhem_mode?" · MAYHEM":""}`;
+  return s + "\n";
+}
 
 $("#vars").addEventListener("input", e => {
   const box = e.target.closest(".var"); if (!box) return;
@@ -222,11 +260,12 @@ $("#vars").addEventListener("click", async e => {
       else {
         const x = r.sim; v.sim = x; v.simKey = simKey(s);
         const tail = (x.logs||[]).filter(l=>/rror|failed|Instruction: (CreateV2|BuyV2)/.test(l)).slice(-6).join("\n");
-        v.simHtml = `<b class="${x.ok?"ok":"bad"}">${x.ok?"SIM OK":"SIM FAIL "+esc(JSON.stringify(x.err))}</b> · ${x.units} CU · tx v${x.tx_version} ${x.tx_bytes} B
+        v.simHtml = `<b class="${x.ok?"ok":"bad"}">${x.ok?"SIM OK":"SIM FAIL "+esc(x.err_name||JSON.stringify(x.err))}</b> · ${x.units} CU · tx v${x.tx_version} ${x.tx_bytes} B
+${pairLine(x)}
 payer: ${esc(x.simulated_payer)} · wallet ${x.wallet_sol.toFixed(4)} SOL
 est. cost ${x.est_cost_sol==null?"?":x.est_cost_sol.toFixed(6)} SOL (rent+fees${x.dev_buy?"+dev buy":""}) · need ≈ ${x.est_need_sol} SOL
 priority ${x.priority_fee_sol} SOL · base ${x.base_fee_sol} SOL
-${x.dev_buy?`dev buy ${x.dev_buy.ui_tokens.toLocaleString()} tokens (${x.dev_buy.pct_supply}% supply) max ${x.dev_buy.max_sol_cost} SOL\n`:""}ixs: ${esc(x.instructions.join(" → "))}
+${devBuyLine(x.dev_buy)}ixs: ${esc(x.instructions.join(" → "))}
 ${esc(x.mint_note)}
 ${(x.warnings||[]).map(w=>`<span class="warn">! ${esc(w)}</span>`).join("\n")}
 ${tail?`<span class="dim">${esc(tail)}</span>`:""}
@@ -239,7 +278,8 @@ ${tail?`<span class="dim">${esc(tail)}</span>`:""}
       const w = WALLETS.find(w=>w.id===v.wallet);
       if (!w) return;
       const as = settings().autosell;
-      const msg = `LAUNCH ${v.name} ($${v.ticker})\nfrom wallet #${w.id} ${w.pubkey}\ndev buy ${v.dev_buy||0} SOL\nautosell: ${as.enabled?(as.dry?"DRY ":"LIVE ")+as.delay+"s":"off"}\n\n${CFG.block0_notice||""}\n\nThis sends a real mainnet transaction. Type LAUNCH to confirm.`;
+      const o = settings().options;
+      const msg = `LAUNCH ${v.name} ($${v.ticker})\nfrom wallet #${w.id} ${w.pubkey}\npair ${o.quote}${o.creator?"\ncreator (fee wallet) "+o.creator:""}${o.holder_reward?"\nHOLDER REWARDS (permanent)":""}${o.mayhem?"\nMAYHEM MODE":""}${o.creator_fee_bps?"\ncreator fee "+o.creator_fee_bps+" bps":""}\ndev buy ${v.dev_buy||0} ${o.quote}\nautosell: ${as.enabled?(as.dry?"DRY ":"LIVE ")+as.delay+"s":"off"}\n\n${CFG.block0_notice||""}\n\nThis sends a real mainnet transaction. Type LAUNCH to confirm.`;
       if (prompt(msg) !== "LAUNCH") return;
       const r = await api("/launch", {confirm:"LAUNCH", variant, wallet_index: v.wallet, dev_buy_sol: v.dev_buy||0, ...settings()}, {"X-Launch-Token": TOKEN});
       if (r.ok){ v.launched = `${r.mint} · ${r.pump_url}`; alert("LAUNCHED\n"+r.pump_url); }
@@ -309,6 +349,49 @@ async function pollGrind(){
   $("#grindPill").innerHTML = `mint pool <i>${g.pool}</i> …${esc(g.suffix)}${g.running?` · grinding ${g.found_this_run}/${g.target}`:""}`;
   $("#grindBtn").textContent = g.running ? "stop" : "grind 3";
 }
+// ---- pair picker ----
+$("#pairBtn").onclick = async () => {
+  $("#pairMsg").textContent = "reading the pair from chain…";
+  const r = await api("/quote/check", {quote: $("#pair").value.trim()});
+  if (!r.ok){ $("#pairMsg").innerHTML = `<span class="bad">${esc(r.error)}</span>`; return; }
+  const p = r.pair;
+  $("#pairMsg").innerHTML = `<span class="ok">${esc(p.symbol)}</span> · ${esc(p.source)} · mint ${esc(p.mint)} · new coin depth ${p.depth}` +
+    (p.notes||[]).map(n=>` · ${esc(n)}`).join("") + (p.source!=="sol" ? ` <span class="warn">· dev buy is in ${esc(p.symbol)}; the dev wallet must hold it</span>` : "");
+};
+["#pair","#optCreator","#optFee","#optHolder","#optMayhem"].forEach(id => $(id).addEventListener("input", () => renderVars()));
+
+// ---- wallet tools ----
+async function loadTools(){
+  $("#tools").textContent = "reading balances…";
+  const r = await api("/tools/balances?fees=1");
+  if (!r.ok){ $("#tools").innerHTML = `<span class="bad">${esc(r.error)}</span>`; return; }
+  $("#tools").innerHTML = r.wallets.length ? r.wallets.map(w => `<div class="row" style="margin:3px 0" data-w="${w.id}">
+    <span>#${w.id} ${esc(w.pubkey)} · <i class="ok">${w.sol.toFixed(6)} SOL</i> · claimable <i class="${w.claimable_sol>0?"ok":"dim"}">${(w.claimable_sol||0).toFixed(6)}</i> · ${w.tokens.filter(t=>t.amount>0).length} token(s) · ${w.empty_accounts} empty acct(s) (${w.reclaimable_rent_sol.toFixed(6)} SOL rent)</span>
+    <button class="shrink" data-tool="claim">claim fees</button><button class="shrink" data-tool="close-empty">close empty</button><button class="shrink" data-tool="sweep">sweep</button></div>`).join("") : "no local wallets";
+}
+$("#toolsLoad").onclick = loadTools;
+$("#tools").addEventListener("click", async e => {
+  const tool = e.target.dataset.tool; if (!tool) return;
+  const wid = parseInt(e.target.closest("[data-w]").dataset.w), out = $("#toolsOut");
+  const body = {wallet_index: wid};
+  if (tool==="sweep"){ body.to = $("#sweepTo").value.trim(); body.tokens = $("#sweepTokens").checked; if (!body.to){ alert("type the destination address first"); return; } }
+  out.hidden = false; out.textContent = "simulating…";
+  const r = await api("/tools/"+tool, body);
+  if (!r.ok){ out.innerHTML = `<span class="bad">${esc(r.error)}</span>`; return; }
+  if (!r.steps.length){ out.textContent = "nothing to do"; return; }
+  out.innerHTML = r.steps.map(s => `<b class="${s.ok?"ok":(s.later?"dim":"bad")}">${s.later?"LATER":(s.ok?"SIM OK":"SIM FAIL "+esc(s.err_name||JSON.stringify(s.err)))}</b>${s.units?` · ${s.units} CU`:""}
+${esc((s.instructions||[]).join("\n"))}
+${Object.entries(s.sol_delta||{}).map(([a,d])=>`SOL ${esc(a.slice(0,8))}… ${d>=0?"+":""}${d.toFixed(9)}`).join("\n")}`).join("\n\n");
+  if (r.steps.some(s => s.ok===false)) return;
+  const word = tool==="claim" ? "CLAIM" : tool==="close-empty" ? "CLOSE" : body.to;
+  const typed = prompt(tool==="sweep" ? `SWEEP wallet #${wid} to\n${body.to}\n\nThis sends real mainnet transaction(s) and cannot be undone.\nType the full destination address again to confirm.`
+                                     : `${word} for wallet #${wid}: this sends real mainnet transaction(s).\nType ${word} to confirm.`);
+  if (typed !== word) return;
+  const s = await api("/tools/"+tool, {...body, confirm: typed}, {"X-Launch-Token": TOKEN});
+  out.innerHTML += "\n\n" + (s.ok ? s.sent.map(x=>`<span class="ok">SENT</span> <a href="${x.solscan}" target="_blank">tx</a>`).join("\n") : `<span class="bad">${esc(s.error|| (s.sent||[]).map(x=>x.error).join("; "))}</span>`);
+  loadTools(); loadWallets(0);
+});
+
 $("#grindBtn").onclick = async () => { const g = await api("/grind"); await api("/grind", g.running?{stop:true}:{n:3}); pollGrind(); };
 
 (async () => {
@@ -317,6 +400,7 @@ $("#grindBtn").onclick = async () => { const g = await api("/grind"); await api(
   $("#prio").value = d.priority_sol; $("#cu").value = d.cu_limit;
   $("#asDelay").value = d.autosell.delay; $("#asSlip").value = d.autosell.slippage;
   $("#asDry").value = d.autosell.dry ? "1" : "0";
+  $("#pairList").innerHTML = (CFG.pairs||[]).map(p => `<option value="${esc(p.symbol)}">${esc(p.source)} · ${esc(p.mint)}</option>`).join("");
   $("#block0Notice").textContent = CFG.block0_notice ? "! " + CFG.block0_notice + " This launcher buys only from the dev wallet, inside the create transaction." : "";
   $("#cfgPill").innerHTML = `rpc <i>${esc(CFG.rpc)}</i> · names <i>${CFG.model_names?esc(CFG.model):"heuristic"}</i> · pinata <i>${CFG.pinata?"on":"off"}</i> · max dev buy <i>${CFG.max_dev_buy}</i> · fee hook <i>${CFG.fee_hook?"ON":"off"}</i>`;
   await loadWallets(1); renderVars(); loadLog(); pollGrind(); setInterval(pollGrind, 4000);

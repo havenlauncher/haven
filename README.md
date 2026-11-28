@@ -9,6 +9,13 @@ you exactly what it will do, simulates it, and sends it only when you explicitly
   third-party transaction builder and no deploy fee from this project.
 - **One coin, one wallet.** One dev wallet signs one create, with an optional dev buy in the same
   transaction. Nothing else.
+- **Any pair pump.fun allows.** SOL, USDC, a listed mint (tokenized stocks, majors, selected
+  coins) or another pump.fun coin. See [Pairs](#4-pairs).
+- **pump.fun's own create options.** Holder rewards, mayhem mode, a creator fee rate on custom
+  pairs, and a separate creator (fee) address. See [Create options](#5-create-options).
+- **Creator fee and wallet tools.** Claim fees from the curve and from PumpSwap, claim-all, split
+  a coin's fees between addresses, close empty token accounts, sweep a wallet to an address you
+  type. See [Creator fees](#6-creator-fees) and [Wallet tools](#7-wallet-tools).
 - **No pump.fun login.** No account, no email, no browser wallet sign-in. See
   [No pump.fun login needed](#no-pumpfun-login-needed).
 - **Radar included.** A read-only scanner that flags bundled and co-signed launches, and who
@@ -25,6 +32,9 @@ This project deliberately has no code for, and will not accept contributions add
 - cloning or impersonating existing coins or people
 - mixer or hop funding of dev wallets
 - scrapers for other products' private feeds
+- holding or signing with your keys anywhere but your own machine
+
+How this compares with commercial launchers, feature by feature: [docs/PARITY.md](docs/PARITY.md).
 
 ## No pump.fun login needed
 
@@ -62,7 +72,7 @@ How this project handles it:
 - **Radar.** Every tracked launch gets a `block0` analysis: the wallets other than the creator
   that bought in the creation slot, the SOL they spent and the share of supply they took, whether
   the dev wallet co-signed any of those buys, and a `block0_fee_exposed` flag. See
-  [Radar](#4-radar-read-only) for the fields.
+  [Radar](#8-radar-read-only) for the fields.
 - **Rate.** `BLOCK0_FEE_BPS` is unset by default and the radar reports `rate TBA`. Set it (in
   basis points) once pump.fun publishes the rate and the radar adds `est_fee_sol`, computed as
   rate x SOL spent by non-dev buys in the creation slot. pump.fun has not published the exact base
@@ -78,7 +88,7 @@ valid; only the fee estimate depends on the rules.
 |---|---|
 | Keys | Generated and stored locally in `.local/wallets.json` (git-ignored). Read only at the moment of a confirmed send. Never logged, printed, uploaded, or returned by any endpoint. |
 | Network | The only outbound calls are to the Solana RPC endpoint you configure, Pinata (if you upload metadata), a public post reader and the Anthropic API (both optional, for name suggestions). |
-| Sending | The CLI sends only with `--send` plus typing the ticker. The UI sends only from its own page (per-process token, same origin), with a typed `LAUNCH` confirmation and a passing simulation. |
+| Sending | The CLI sends only with `--send` plus a typed confirmation: the ticker for a create, `CLAIM` / `CLOSE` / `FINAL` for fee and account tools, the full destination address a second time for a sweep. The UI sends only from its own page (per-process token, same origin), with the same typed text and a passing simulation. |
 | Local UI | Binds to `127.0.0.1` only. Do not expose it through a tunnel or reverse proxy. |
 | Caps | Dev buy is capped (default 2 SOL, `LAUNCHER_MAX_DEV_BUY`). One launch at a time. A wallet that already launched is refused unless you override it. |
 | Fees | This project takes no fee. See [Fee hook](#fee-hook). |
@@ -129,14 +139,105 @@ python -m web            # http://127.0.0.1:8860
 
 Paste a narrative or a public post URL, pick or edit a name, upload or paste a metadata URI,
 press **Simulate**, then **Launch**. Up to three variants side by side, each from its own wallet,
-each a separate click.
+each a separate click. The settings row holds the pair picker and pump.fun's create options; the
+wallet tools section shows balances and claimable creator fees and can claim, close empty token
+accounts, or sweep a wallet, each after a simulation and a typed confirmation.
 
 ![UI screenshot placeholder](docs/screenshots/ui.png)
 
 _Screenshots to be added: `docs/screenshots/ui.png`, `docs/screenshots/simulate.png`,
 `docs/screenshots/radar.png`._
 
-### 4. Radar (read-only)
+### 4. Pairs
+
+A coin trades against one quote asset, fixed when it is created. SOL is the default.
+
+```bash
+python -m launcher quotes                         # the mints pump.fun lists (238 in the bundled snapshot)
+python -m launcher quotes --check ZEC             # explain one pair, read from chain
+python -m launcher create --name "My Coin" --ticker MYCOIN --quote USDC --dry-run
+python -m launcher create --name "My Coin" --ticker MYCOIN --quote USDC --dev-buy 5 --dry-run
+python -m launcher create --name "My Coin" --ticker MYCOIN --quote <mint of a pump.fun coin> --dry-run
+```
+
+| Pair | |
+|---|---|
+| SOL | Default. |
+| USDC | `--quote USDC`. |
+| A listed mint | `--quote <SYMBOL or mint>`. pump.fun keeps the list on chain: tokenized stocks and ETFs, majors (WBTC, WETH, ZEC, XMR, DOGE, ...), selected coins (PUMP, Bonk, ...). |
+| Another pump.fun coin | `--quote <its mint>`. Any pump.fun coin that is not in mayhem mode and whose own chain of pairs ends in SOL or a listed mint, up to 5 deep. |
+| Anything else | Not possible: the pump program refuses it. |
+
+- `--dev-buy` is in the pair's asset (`--dev-buy 5` on a USDC pair spends 5 USDC). The dev wallet
+  must already hold that asset. **Nothing is swapped for you.**
+- A dry run works without holding it: the simulation uses a public holder as a stand-in payer and
+  says so. A stand-in simulation can never be sent.
+- Symbols are a convenience. A symbol is looked up in the bundled snapshot, the mint is re-checked
+  against the live on-chain list, and a symbol that matches two mints is refused.
+- Creator fees of a non-SOL pair are paid in the quote asset.
+
+The account layouts, the full list of listed mints, and the mainnet simulations behind this are in
+[docs/PAIRINGS.md](docs/PAIRINGS.md).
+
+### 5. Create options
+
+These are pump.fun's own `create_v2` options. Each is a flag on `create` and a control in the UI.
+
+| Flag | |
+|---|---|
+| `--creator <address>` | The address recorded as the coin's creator, which is where its creator fees go. Default: the dev wallet. Use it to send fees to a separate fee wallet from the first trade (for example one run by a fee-mode keeper). Claims always pay this address, whoever sends the claim. |
+| `--holder-rewards` | Holder-rewards coin: the creator fee of every trade is set aside for holders and pump.fun pays it out. Nothing for the creator to claim. Permanent. |
+| `--creator-fee-bps <n>` | Creator fee rate on custom pairs (listed mints and pump coins), up to the on-chain maximum (100 bps when this was written). `0` = pump.fun's standard schedule. Ignored by pump.fun on SOL and USDC pairs. |
+| `--mayhem` | Mayhem mode: pump.fun's agent receives extra supply and trades the coin for its first 24 hours. SOL and USDC pairs only. Cannot be turned off afterwards. |
+| `--cashback` | Deprecated by pump.fun: the program refuses it (`CashbackDeprecated`). The flag is kept so the simulation shows the refusal. Cashback on older coins can still be claimed (`fees claim-cashback`). |
+
+Rules pump.fun can switch on and off are printed as warnings and settled by the simulation, which
+names the program error if there is one (`SIM FAIL ix 0: MayhemModeQuoteMintNotAllowed (6071)`).
+
+### 6. Creator fees
+
+```bash
+python -m launcher fees status                      # every local wallet (SOL pairs, coins launched here)
+python -m launcher fees status --creator <address> --mint <mint>
+python -m launcher fees claim --wallet 1            # dry run; add --send and type CLAIM
+python -m launcher fees claim-all                   # every local wallet above --min (default 0.001)
+python -m launcher fees claim --wallet 1 --quote USDC          # fees of USDC-paired coins
+python -m launcher fees claim --wallet 2 --creator <fee wallet>  # wallet 2 only pays the fee
+python -m launcher fees share --mint <mint> --wallet 1 --share <addrA>:70% --share <addrB>:30%
+python -m launcher fees distribute --mint <mint> --wallet 1
+python -m launcher fees claim-cashback --wallet 1
+```
+
+- A creator fee can be waiting in four places: on the bonding curve, in the pump creator vault,
+  on the PumpSwap pool, and in the PumpSwap creator vault. `claim` sweeps the first and third into
+  the vaults and empties both vaults in one transaction. PumpSwap fees of SOL-paired coins arrive
+  as wrapped SOL and are unwrapped in the same transaction when the creator is the one sending.
+- Fees still sitting on a curve or pool are only counted for coins the tool knows about: the ones
+  launched from this install, plus any `--mint` you pass.
+- The on-chain claim is permissionless and can only pay the coin's recorded creator. That is why
+  a local wallet can claim on behalf of a `--creator` fee wallet without holding its key.
+- `share` splits one coin's creator fee between up to 10 addresses. It creates the fee-sharing
+  config if needed and sets the split in the same transaction. **pump.fun allows this once per
+  coin: the split is final.** Only the coin's creator can send it; you type `FINAL` to confirm.
+- `distribute` pays a coin's accumulated fees out to its shareholders. Anyone can run it.
+
+### 7. Wallet tools
+
+```bash
+python -m launcher wallet balances                  # SOL, tokens, claimable fees, empty token accounts
+python -m launcher wallet close-empty               # dry run; add --send and type CLOSE
+python -m launcher wallet sweep --wallet 1 --to <address>            # SOL
+python -m launcher wallet sweep --wallet 1 --to <address> --tokens   # tokens first, then SOL
+```
+
+- `close-empty` closes token accounts with a zero balance and returns their rent (about 0.002 SOL
+  each) to the wallet. Accounts that hold tokens are never touched.
+- `sweep` moves everything from one local wallet to the address you pass with `--to`. There is no
+  default destination and no address book. With `--send` you type the full destination again.
+- There is no "distribute to many wallets" command. Funding a dev wallet is one plain transfer
+  that you make yourself.
+
+### 8. Radar (read-only)
 
 ```bash
 python -m radar            # watch new launches, log flagged ones to .local/radar.jsonl
@@ -166,7 +267,7 @@ Each logged launch also carries `block0_fee_exposed` and a `block0` object (see
 | `fee_in_effect` | Whether the coin was created on or after 2026-12-04 (UTC). |
 | `est_fee_sol` | Estimated fee when a rate is set, otherwise `null`. |
 
-### 5. Autosell (optional, off by default)
+### 9. Autosell (optional, off by default)
 
 ```bash
 python -m autosell --dry           # simulate only
@@ -195,7 +296,8 @@ All settings come from environment variables or a local `.env` file (git-ignored
 | `LAUNCHER_PORT` | `8860` | Local UI port. |
 | `LAUNCHER_MAX_DEV_BUY` | `2.0` | Hard cap on the dev buy, in SOL. |
 | `LAUNCHER_MINT_SUFFIX` | `pump` | Vanity suffix for the mint pool. |
-| `LAUNCHER_SIM_PROXY` | from chain | Funded public address used as the simulated payer when the dev wallet is empty. |
+| `LAUNCHER_SIM_PROXY` | from chain | Funded public address used as the simulated payer when the dev wallet is empty (or lacks the pair's quote token). |
+| `LAUNCHER_QUOTE_BUY_SLIPPAGE_BPS` | `300` | Non-SOL pairs: headroom on the dev buy's minimum tokens out. |
 | `LAUNCHER_FEE_LAMPORTS`, `LAUNCHER_FEE_RECIPIENT` | `0`, unset | Fee hook, off. |
 | `BLOCK0_FEE_BPS` | unset (`rate TBA`) | pump.fun block0 fee rate in basis points, used only by the radar's estimate. |
 
@@ -203,9 +305,16 @@ All settings come from environment variables or a local `.env` file (git-ignored
 
 - **v1 transaction format** (`0x81` prefix, priority fee and compute limit in the header,
   signatures at the end). Create plus dev buy is about 1.5 KB, too large for a v0 transaction.
-- `pump.create_v2`: Token-2022 mint with the metadata stored in the mint. Mayhem mode is
-  hard-coded off; cashback and holder rewards off; creator fee left at the protocol default.
-- With a dev buy only: `AssociatedToken.CreateIdempotent`, then `pump.buy_v2` (SOL quote).
+- `pump.create_v2`: Token-2022 mint with the metadata stored in the mint. By default mayhem mode,
+  cashback and holder rewards are off, the creator is the dev wallet and the creator fee is the
+  protocol default; see [Create options](#5-create-options).
+- A non-SOL pair is not a different instruction. It is the same `create_v2` with 3 to 12 extra
+  (remaining) accounts; see [docs/PAIRINGS.md](docs/PAIRINGS.md).
+- With a dev buy only: `AssociatedToken.CreateIdempotent`, then `pump.buy_v2` on a SOL pair or
+  `pump.buy_exact_quote_in_v2` on any other pair.
+- A dev buy on a pump-coin pair or a holder-rewards coin needs two facts only the program knows
+  before the coin exists (the starting reserves, and the creator address it records). The launcher
+  reads both from a create-only simulation of the same mint, then builds the real transaction.
 - Signers: the dev wallet and the new mint keypair. Nobody else.
 - The mint comes from a locally ground pool of vanity `...pump` keys, or is random.
 
@@ -228,7 +337,8 @@ default recipient, and amounts above 0.05 SOL are refused.
 ## Layout
 
 ```
-launcher/   core: config, RPC client + IDL decoder, transaction builder, metadata upload,
+launcher/   core: config, RPC client + IDL decoder, transaction builder (pumptx), pairs (quotes),
+            creator-fee tools (feetools), wallet ops + shared send path (ops), metadata upload,
             wallets, vanity mint pool, fee hook, CLI (python -m launcher)
 web/        local UI (python -m web), 127.0.0.1 only
 radar/      read-only bundle / co-sign / block0 scanner (python -m radar)
@@ -246,12 +356,17 @@ python -m pytest -q
 
 The tests are offline. They check the transaction shape, the send gates, the fee hook default,
 that wallet secrets never appear in any public view, and the radar's block0 analysis on synthetic
-transactions.
+transactions. `tests/test_pairs.py` rebuilds a real mainnet pump-coin-pair create and its dev buy
+and compares every account; `tests/test_tools.py` checks each fee and wallet instruction against
+the public IDL and the documented layouts.
 
 ## Third-party material
 
 `launcher/idl/pump.json` is the public pump program IDL from
-[pump-fun/pump-public-docs](https://github.com/pump-fun/pump-public-docs). This project is not
+[pump-fun/pump-public-docs](https://github.com/pump-fun/pump-public-docs), unmodified; the commit
+and checksum are in [launcher/idl/SOURCE.md](launcher/idl/SOURCE.md).
+`launcher/data/quote_mints.json` is a snapshot of on-chain data (pump.fun's listed quote mints and
+each mint's self-declared symbol). This project is not
 affiliated with or endorsed by pump.fun, Solana, Pinata, or Anthropic.
 
 ## Disclaimer
