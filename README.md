@@ -100,7 +100,7 @@ More detail, including how to report a vulnerability: [SECURITY.md](SECURITY.md)
 Requires Python 3.10+.
 
 ```bash
-git clone https://github.com/OWNER/haven && cd haven   # OWNER is a placeholder until the repo is published
+git clone https://github.com/havenlauncher/haven && cd haven
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                               # optional; defaults work for a dry run
