@@ -1,2 +1,4 @@
 # Only needed for model-written name suggestions (ANTHROPIC_API_KEY). The heuristic works without it.
 anthropic==2.6.0
+# Only needed for the optional Telegram user-account feed source (feeds/telegram_user.py). See docs/FEEDS.md.
+telethon>=1.36,<2

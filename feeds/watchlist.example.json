@@ -1,0 +1,58 @@
+{
+  "keywords": [
+    "$EXAMPLE"
+  ],
+  "mute": {
+    "accounts": [],
+    "keywords": [
+      "giveaway"
+    ]
+  },
+  "groups": {
+    "news": {
+      "accounts": {
+        "x": [
+          "example_news"
+        ],
+        "telegram": [
+          "@example_channel"
+        ]
+      },
+      "keywords": [
+        "breaking"
+      ]
+    }
+  },
+  "x": {
+    "accounts": [
+      "example_account"
+    ],
+    "lists": [],
+    "keywords": [],
+    "poll_seconds": 60,
+    "list_poll_seconds": 120,
+    "include_replies": false,
+    "include_reposts": true,
+    "require_keyword": false
+  },
+  "telegram": {
+    "chats": [],
+    "keywords": []
+  },
+  "telegram_user": {
+    "chats": []
+  },
+  "rss": {
+    "feeds": [
+      {
+        "url": "https://example.org/feed.xml",
+        "name": "example",
+        "poll_seconds": 120
+      }
+    ],
+    "keywords": []
+  },
+  "webhook": {
+    "keywords": []
+  }
+}
