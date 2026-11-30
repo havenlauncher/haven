@@ -177,7 +177,8 @@ def test_status_and_plans_from_a_fake_chain(mods):
     wsol_vault[64:72] = struct.pack("<Q", 700)
     store = {
         creator: {"lamports": 10 ** 9, "owner": DEFAULT, "data": b""},
-        s.creator_vault_pda(creator): {"lamports": s.RENT_EXEMPT_EMPTY + 500, "owner": DEFAULT, "data": b""},
+        s.creator_vault_pda(creator): {"lamports": 650_240 + 500, "owner": DEFAULT, "data": b""},
+        s.RENT_SYSVAR: {"lamports": 1, "owner": DEFAULT, "data": struct.pack("<QdB", 5080, 1.0, 50)},
         Q.ata(F.amm_vault_authority(creator), s.WSOL, TOKEN): {"lamports": 1, "owner": TOKEN, "data": bytes(wsol_vault)},
         s.bonding_curve_pda(mint): curve_account(s, creator=creator, creator_fee=30),
         s.bonding_curve_pda(done): curve_account(s, creator=creator, complete=True),
@@ -187,6 +188,17 @@ def test_status_and_plans_from_a_fake_chain(mods):
     st = F.status(rpc, creator, mints=[mint, done, new_mint()])
     assert (st["vault_units"], st["amm_units"], st["unswept_curve"], st["unswept_pool"]) == (500, 700, 30, 40)
     assert st["total_units"] == 1270 and "error" in st["coins"][2]
+    assert st["deposit"] == 0
+    # a vault that does not exist yet: the one-time deposit is reported
+    vault = store.pop(s.creator_vault_pda(creator))
+    st2 = F.status(rpc, creator, mints=[mint])
+    assert (st2["vault_units"], st2["deposit"]) == (0, 650_240)
+    store[s.creator_vault_pda(creator)] = vault
+    # the rate is whatever the sysvar says; unreadable is an error, not a guess
+    assert s.rent_exempt_empty(struct.pack("<QdB", 3480, 2.0, 50)) == 890_880
+    for bad in (b"", struct.pack("<QdB", 0, 1.0, 50), struct.pack("<QdB", 5080, float("nan"), 50)):
+        with pytest.raises(ValueError, match="rent rate"):
+            s.rent_exempt_empty(bad)
     ixs, labels = F.claim_plan(st, creator)
     assert len(ixs) == 6 and labels[-1] == "pump.collect_creator_fee_v2 (530 units)"
     # fee sharing: create + final split in one transaction, signed by the creator only

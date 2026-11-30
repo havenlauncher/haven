@@ -403,6 +403,9 @@ def _print_status(st: dict) -> None:
           + (" | THIS IS A FEE-SHARING CONFIG (use `fees distribute`)" if st["is_sharing_config"] else ""))
     print(f"   pump vault {st['vault_units'] / 10 ** d:.6f} | PumpSwap vault {st['amm_units'] / 10 ** d:.6f} | "
           f"still on curves {st['unswept_curve'] / 10 ** d:.6f} | still on pools {st['unswept_pool'] / 10 ** d:.6f}")
+    if st["deposit"]:
+        print(f"   a claim first pays a one-time {st['deposit'] / 10 ** d:.6f} SOL deposit to open the pump vault"
+              + (": CLAIMING NOW COSTS MORE THAN IT PAYS" if st["total_units"] <= st["deposit"] else ""))
     for c in st["coins"]:
         if c.get("error"):
             print(f"   coin {c['mint']}: {c['error']}")
@@ -461,7 +464,9 @@ def cmd_fees(a) -> int:
             print("\nNot sending: --send needs --wallet <id> as the fee payer and a passing simulation.", file=sys.stderr)
             return 1
         total = sum(x[5]["total"] for x in todo)
-        if not _confirm("CLAIM", f"claim about {total:.6f} {q.symbol} of creator fees in {len(todo)} transaction(s); "
+        deposit = sum(x[5]["deposit"] for x in todo) / 1e9
+        if not _confirm("CLAIM", f"claim about {total:.6f} {q.symbol} of creator fees in {len(todo)} transaction(s)"
+                                 + (f", minus {deposit:.6f} SOL of one-time vault deposits" if deposit else "") + "; "
                                  "fees are paid to each coin's recorded creator"):
             print("Not confirmed. Nothing was sent.")
             return 1

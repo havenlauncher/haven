@@ -300,12 +300,15 @@ def status(rpc: s.Rpc, creator: str, quote: Q.Quote | None = None, mints: list[s
     vault, auth = s.creator_vault_pda(creator), amm_vault_authority(creator)
     v_ata, a_ata = ata(vault, quote.mint, quote.token_program), ata(auth, quote.mint, quote.token_program)
     c_ata = ata(creator, quote.mint, quote.token_program)
-    acc_c, acc_v, acc_vata, acc_aata, acc_cata = rpc.accounts([creator, vault, v_ata, a_ata, c_ata])
+    acc_c, acc_v, acc_vata, acc_aata, acc_cata, acc_rent = rpc.accounts(
+        [creator, vault, v_ata, a_ata, c_ata, s.RENT_SYSVAR])
     owned_by_fees = bool(acc_c and acc_c["owner"] == PUMP_FEES)
     if quote.is_sol:
-        vault_units = max(0, (acc_v["lamports"] if acc_v else 0) - s.RENT_EXEMPT_EMPTY)
+        rent = s.rent_exempt_empty(acc_rent["data"] if acc_rent else b"")
+        have = acc_v["lamports"] if acc_v else 0
+        vault_units, vault_missing = max(0, have - rent), max(0, rent - have)
     else:
-        vault_units = _amount(acc_vata)
+        vault_units, vault_missing = _amount(acc_vata), 0
     amm_units = _amount(acc_aata)
     coins, unswept_curve, unswept_pool = [], 0, 0
     for m in mints or []:
@@ -323,11 +326,13 @@ def status(rpc: s.Rpc, creator: str, quote: Q.Quote | None = None, mints: list[s
             unswept_pool += ci["unswept_pool"]
         coins.append(ci)
     total = vault_units + amm_units + unswept_curve + unswept_pool
+    # A creator vault that does not exist yet has to be funded once; a claim cannot take that back out.
+    deposit = vault_missing if unswept_curve > 0 else 0
     return {"creator": creator, "quote": quote.symbol, "quote_mint": quote.mint, "decimals": quote.decimals,
             "vault": vault, "vault_units": vault_units, "amm_vault_authority": auth, "amm_vault_account": a_ata,
             "amm_vault_exists": acc_aata is not None, "amm_units": amm_units,
             "creator_quote_account_exists": acc_cata is not None, "unswept_curve": unswept_curve,
-            "unswept_pool": unswept_pool, "total_units": total, "total": total / 10 ** quote.decimals,
+            "unswept_pool": unswept_pool, "total_units": total, "deposit": deposit, "total": total / 10 ** quote.decimals,
             "coins": coins, "is_sharing_config": owned_by_fees}
 
 

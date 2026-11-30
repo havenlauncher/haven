@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import math
 import base64
 import json
 import os
@@ -33,7 +34,19 @@ WSOL = "So11111111111111111111111111111111111111112"
 TOKEN_PROGRAMS = {"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"}
 ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 EVENT_IX_TAG = bytes.fromhex("e445a52e51cb9a1d")  # sha256("anchor:event")[:8]
-RENT_EXEMPT_EMPTY = 890_880  # lamports for a 0-byte system account
+RENT_SYSVAR = "SysvarRent111111111111111111111111111111111"
+
+
+def rent_exempt_empty(data: bytes) -> int:
+    """Minimum balance of a 0-byte account, from the rent sysvar. The rate changes on mainnet, so it
+    is read from chain, never assumed."""
+    if len(data) < 17:
+        raise ValueError("could not read the rent rate from chain")
+    per_byte, threshold = struct.unpack_from("<Qd", data)
+    rent = 128 * per_byte * threshold
+    if not 0 < rent < 2 ** 53:
+        raise ValueError("could not read the rent rate from chain")
+    return math.ceil(rent)
 
 
 class RpcError(Exception):
