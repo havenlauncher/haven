@@ -36,7 +36,6 @@ AMM_EVT = s.pda([b"__event_authority"], PUMP_AMM)
 FEES_EVT = s.pda([b"__event_authority"], PUMP_FEES)
 GLOBAL = s.pda([b"global"], PUMP)
 AMM_GLOBAL_CONFIG = s.pda([b"global_config"], PUMP_AMM)
-RENT_TOKEN_ACCOUNT = 2_039_280
 MAX_SHAREHOLDERS = 10
 
 # Anchor discriminators = sha256("global:<name>")[:8]; tests/test_tools.py re-derives every one.
