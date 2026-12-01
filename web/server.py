@@ -294,7 +294,7 @@ async def launch(req: Request):
                             use_vanity=bool(b.get("use_vanity", True)), allow_reuse=bool(b.get("allow_reuse")),
                             on_success=on_ok, opts=b.get("options") or {})
         if not out["ok"]:
-            return JSONResponse({"ok": False, "error": f"send failed: {out['error']}", "sig": out["sig"]}, status_code=502)
+            return JSONResponse({"ok": False, "error": T.outcome(False, out["error"]), "unconfirmed": T.is_unconfirmed(out["error"]), "sig": out["sig"]}, status_code=502)
         return {"ok": True, "sig": out["sig"], "mint": out["mint"], "vanity": out["vanity"], "pump_url": out["pump_url"],
                 "solscan": out["solscan"], "autosell": auto if auto.get("enabled") else None}
     except Exception as e:  # noqa: BLE001

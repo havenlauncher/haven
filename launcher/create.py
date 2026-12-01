@@ -347,9 +347,14 @@ def launched_wallets() -> dict[str, dict]:
                     r = json.loads(line)
                 except ValueError:
                     continue
-                if r.get("ok") and r.get("event") == "launch":
+                if (r.get("ok") or r.get("unconfirmed")) and r.get("event") == "launch":  # unconfirmed may have landed
                     out[r["wallet"]] = r
     return out
+
+
+def mint_is_unused(ok: bool, error: str | None) -> bool:
+    """May this vanity mint be used again? Only when the create is known to have failed on chain."""
+    return not ok and not T.is_unconfirmed(error)
 
 
 def launch(variant: dict, wallet_id: int, uri: str, dev_buy_sol: float = 0.0,
@@ -395,13 +400,13 @@ def launch(variant: dict, wallet_id: int, uri: str, dev_buy_sol: float = 0.0,
                 pass
         raise
     mint = str(mint_kp.pubkey())
-    row = {"t": time.time(), "event": "launch", "ok": ok, "sig": sig, "error": e, "wallet": w["pubkey"],
+    row = {"t": time.time(), "event": "launch", "ok": ok, "sig": sig, "error": e, "unconfirmed": T.is_unconfirmed(e), "wallet": w["pubkey"],
            "wallet_id": wallet_id, "mint": mint, "vanity": vanity, "name": v["name"], "ticker": v["ticker"],
            "uri": uri, "dev_buy_sol": float(dev_buy_sol or 0), "fee_hook": info.get("fee_hook"),
            "pair": b["opts"].quote.symbol, "quote_mint": b["opts"].quote.mint,
            "creator": b["opts"].creator or w["pubkey"], "options": b["opts"].public()}
     record(row)
-    if not ok and vanity:
+    if vanity and mint_is_unused(ok, e):
         grind.push_back(mint_kp)
     if ok and on_success is not None:
         on_success(user_kp, row)  # e.g. the optional autosell; the keypair stays inside this process

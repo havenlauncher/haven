@@ -347,7 +347,7 @@ ${tail?`<span class="dim">${esc(tail)}</span>`:""}
       if (prompt(msg) !== "LAUNCH") return;
       const r = await api("/launch", {confirm:"LAUNCH", variant, wallet_index: v.wallet, dev_buy_sol: v.dev_buy||0, ...settings()}, {"X-Launch-Token": TOKEN});
       if (r.ok){ v.launched = `${r.mint} · ${r.pump_url}`; alert("LAUNCHED\n"+r.pump_url); }
-      else alert("Launch failed: " + r.error);
+      else alert((r.unconfirmed ? "" : "Launch failed: ") + r.error);
       await loadWallets(); renderVars(); loadLog();
     }
   } finally { btn.disabled = false; if (act!=="launch") { const b=document.querySelector(`.var.${s} [data-act=launch]`); if(b) b.disabled=!launchReady(s);} }
@@ -408,7 +408,7 @@ async function loadLog(){
   const r = await api("/launches");
   const rows = (r.rows||[]).slice().reverse();
   $("#log").innerHTML = rows.length ? rows.map(x => x.event==="launch"
-    ? `<div>${new Date(x.t*1000).toLocaleTimeString()} <span class="${x.ok?"ok":"bad"}">${x.ok?"LAUNCHED":"FAILED"}</span> ${esc(x.name)} $${esc(x.ticker)} · wallet #${x.wallet_id} · <a href="https://pump.fun/coin/${x.mint}" target="_blank">${x.mint.slice(0,8)}…</a> · <a href="https://solscan.io/tx/${x.sig}" target="_blank">tx</a>${x.error?" · "+esc(x.error):""}</div>`
+    ? `<div>${new Date(x.t*1000).toLocaleTimeString()} <span class="${x.ok?"ok":"bad"}">${x.ok?"LAUNCHED":x.unconfirmed?"UNCONFIRMED":"FAILED"}</span> ${esc(x.name)} $${esc(x.ticker)} · wallet #${x.wallet_id} · <a href="https://pump.fun/coin/${x.mint}" target="_blank">${x.mint.slice(0,8)}…</a> · <a href="https://solscan.io/tx/${x.sig}" target="_blank">tx</a>${x.error?" · "+esc(x.error):""}</div>`
     : `<div>${new Date(x.t*1000).toLocaleTimeString()} autosell ${esc(x.result)} ${x.mint?x.mint.slice(0,8)+"…":""} ${x.sig?`<a href="https://solscan.io/tx/${x.sig}" target="_blank">tx</a>`:""}</div>`).join("") : "none yet";
 }
 async function pollGrind(){

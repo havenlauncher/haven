@@ -414,8 +414,27 @@ def balance(pub: str) -> int:
     return int(rpc.call("getBalance", [pub, {"commitment": "confirmed"}])["value"])
 
 
+UNCONFIRMED = "Not confirmed yet. "
+
+
+def unconfirmed(sig: str, detail: str | None) -> str:
+    """The error text for a send whose outcome is not known. A signed transaction can land for about
+    a minute or more after it was sent, so "not seen" is not "failed"."""
+    return (f"{UNCONFIRMED}It may still land. Do not send again until you have looked it up: https://solscan.io/tx/{sig}"
+            + (f" (last error: {detail})" if detail else ""))
+
+
+def is_unconfirmed(error: str | None) -> bool:
+    return bool(error) and error.startswith(UNCONFIRMED)
+
+
+def outcome(ok: bool, error: str | None) -> str:
+    return "OK" if ok else str(error) if is_unconfirmed(error) else "FAILED " + str(error)
+
+
 def send_and_confirm(tx: TxV1, timeout: float = 25) -> tuple[bool, str, str | None]:
-    """Broadcasts. Only reachable from the confirmed send paths in create.py."""
+    """Broadcasts. Only reachable from the confirmed send paths in create.py. Never raises after the
+    first broadcast: the result is landed, failed on chain, or unconfirmed (see is_unconfirmed)."""
     if not tx.signed:
         raise ValueError("refusing to send an unsigned transaction")
     raw = base64.b64encode(bytes(tx)).decode()
@@ -429,7 +448,11 @@ def send_and_confirm(tx: TxV1, timeout: float = 25) -> tuple[bool, str, str | No
             err = str(e)
         for _ in range(6):
             time.sleep(0.3)
-            st = rpc.call("getSignatureStatuses", [[sig]])["value"][0]
+            try:
+                st = rpc.call("getSignatureStatuses", [[sig]])["value"][0]
+            except Exception as e:  # noqa: BLE001  the transaction may be out: keep looking
+                err = str(e)
+                continue
             if st and st.get("confirmationStatus") in ("confirmed", "finalized"):
                 return st.get("err") is None, sig, (json.dumps(st.get("err")) if st.get("err") else None)
-    return False, sig, err or "not confirmed before timeout"
+    return False, sig, unconfirmed(sig, err)

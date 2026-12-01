@@ -205,7 +205,7 @@ def _wallet_close_empty(a) -> int:
     rc = 0
     for w, ixs, labels, detail, _ in todo:
         out = ops.execute(w["id"], ixs, labels, "close-empty", detail, cu_limit=200_000)
-        print(f"wallet #{w['id']}: {'OK' if out['ok'] else 'FAILED ' + str(out['error'])} {out['solscan']}")
+        print(f"wallet #{w['id']}: {T.outcome(out['ok'], out['error'])} {out['solscan']}")
         rc |= 0 if out["ok"] else 1
     return rc
 
@@ -250,7 +250,7 @@ def _wallet_sweep(a) -> int:
         if detail["kind"] == "sol":
             ixs, labels, detail = ops.sol_sweep_now(src["pubkey"], dest, a.priority, int(a.keep * 1e9))
         out = ops.execute(src["id"], ixs, labels, "sweep", detail, a.priority, cu_limit=300_000)
-        print(f"{detail['kind']}: {'OK' if out['ok'] else 'FAILED ' + str(out['error'])} {out['solscan']}")
+        print(f"{detail['kind']}: {T.outcome(out['ok'], out['error'])} {out['solscan']}")
         if not out["ok"]:
             return 1
     return 0
@@ -378,7 +378,7 @@ def cmd_create(a) -> int:
     if out["ok"]:
         print(f"LAUNCHED {out['mint']}\n{out['pump_url']}\n{out['solscan']}")
         return 0
-    print(f"send failed: {out['error']} (sig {out['sig']})", file=sys.stderr)
+    print(f"{T.outcome(False, out['error'])} (sig {out['sig']})", file=sys.stderr)
     return 1
 
 
@@ -474,7 +474,7 @@ def cmd_fees(a) -> int:
         for creator, payer_w, ixs, labels, _, st in todo:
             out = ops.execute(payer_w["id"], ixs, labels, "claim", {"creator": creator, "quote": q.symbol,
                                                                     "expected": st["total"]}, a.priority)
-            print(f"{creator}: {'OK' if out['ok'] else 'FAILED ' + str(out['error'])} {out['solscan']}")
+            print(f"{creator}: {T.outcome(out['ok'], out['error'])} {out['solscan']}")
             rc |= 0 if out["ok"] else 1
         return rc
 
@@ -536,7 +536,7 @@ def _send_one(a, w, ixs, labels, p, event: str, word: str, what: str, detail: di
         print("Not confirmed. Nothing was sent.")
         return 1
     out = ops.execute(w["id"], ixs, labels, event, detail, a.priority, cu_limit)
-    print(f"{'OK' if out['ok'] else 'FAILED ' + str(out['error'])} {out['solscan']}")
+    print(f"{T.outcome(out['ok'], out['error'])} {out['solscan']}")
     return 0 if out["ok"] else 1
 
 
