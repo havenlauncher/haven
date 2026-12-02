@@ -23,6 +23,9 @@ you exactly what it will do, simulates it, and sends it only when you explicitly
 
 > Status: early. Read the [disclaimer](#disclaimer) and run a dry run before anything else.
 
+> Rather not install anything? A browser version of Haven is coming to
+> [havenlauncher.app](https://havenlauncher.app): your own wallet signs, nothing to download.
+
 ## What it does not do
 
 This project deliberately has no code for, and will not accept contributions adding:
@@ -97,7 +100,9 @@ More detail, including how to report a vulnerability: [SECURITY.md](SECURITY.md)
 
 ## Quickstart
 
-Requires Python 3.10+.
+Requires Python 3.10+. No git? Download the zip from the
+[latest release](https://github.com/havenlauncher/haven/releases/latest), unzip it, and start from
+the second line below.
 
 ```bash
 git clone https://github.com/havenlauncher/haven && cd haven
