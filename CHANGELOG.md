@@ -2,6 +2,12 @@
 
 Newest first. Dates are Pacific time.
 
+## 2026-12-01
+
+- A launch is written to the log before it is sent, and the result replaces that line. Closing the
+  launcher while it waits for the result no longer frees the wallet or the vanity mint for a second
+  launch.
+
 ## 2026-11-30
 
 - Sends that were not seen to land are reported as "not confirmed yet", with a link to look them up,
