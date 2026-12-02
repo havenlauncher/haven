@@ -305,11 +305,7 @@ async def launch(req: Request):
 
 @app.get("/launches")
 def launches():
-    rows = []
-    if os.path.exists(config.LAUNCH_LOG):
-        with open(config.LAUNCH_LOG, encoding="utf-8") as f:
-            rows = [json.loads(x) for x in f if x.strip()]
-    return {"ok": True, "rows": rows[-50:]}
+    return {"ok": True, "rows": create.log_rows()[-50:]}
 
 
 # ---- tools: creator fees + wallet ops. Dry run unless confirmed from the page ---------------------

@@ -335,11 +335,20 @@ def record(row: dict) -> None:
     config.data_dir()
     with open(config.LAUNCH_LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
 
 
-def launched_wallets() -> dict[str, dict]:
-    """pubkey -> launch row, for wallets that already launched from this install."""
-    out: dict[str, dict] = {}
+STOPPED = "this program stopped before the result was known"
+
+
+def log_rows() -> list[dict]:
+    """The launch log, oldest first. A launch is written down twice: once just before it is sent
+    (unconfirmed, `sending`), once with its result. The result replaces the first row in place; a
+    first row with no result after it (the program was closed or crashed while waiting) stays
+    unconfirmed, because the transaction may have landed."""
+    rows: list[dict] = []
+    at: dict[str, int] = {}
     if os.path.exists(config.LAUNCH_LOG):
         with open(config.LAUNCH_LOG, encoding="utf-8") as f:
             for line in f:
@@ -347,14 +356,41 @@ def launched_wallets() -> dict[str, dict]:
                     r = json.loads(line)
                 except ValueError:
                     continue
-                if (r.get("ok") or r.get("unconfirmed")) and r.get("event") == "launch":  # unconfirmed may have landed
-                    out[r["wallet"]] = r
+                if not isinstance(r, dict):
+                    continue
+                sig = r.get("sig") if r.get("event") == "launch" else None
+                if sig and sig in at:
+                    rows[at[sig]] = r
+                    continue
+                if sig:
+                    at[sig] = len(rows)
+                rows.append(r)
+    return rows
+
+
+def launched_wallets() -> dict[str, dict]:
+    """pubkey -> launch row, for wallets that already launched from this install."""
+    out: dict[str, dict] = {}
+    for r in log_rows():
+        if (r.get("ok") or r.get("unconfirmed")) and r.get("event") == "launch":  # unconfirmed may have landed
+            out[r["wallet"]] = r
     return out
 
 
 def mint_is_unused(ok: bool, error: str | None) -> bool:
     """May this vanity mint be used again? Only when the create is known to have failed on chain."""
     return not ok and not T.is_unconfirmed(error)
+
+
+def result_row(w, wallet_id, mint_kp, vanity, v, uri, dev_buy_sol, info, b, *, ok, sig, e, sending=False) -> dict:
+    row = {"t": time.time(), "event": "launch", "ok": ok, "sig": sig, "error": e, "unconfirmed": T.is_unconfirmed(e), "wallet": w["pubkey"],
+           "wallet_id": wallet_id, "mint": str(mint_kp.pubkey()), "vanity": vanity, "name": v["name"], "ticker": v["ticker"],
+           "uri": uri, "dev_buy_sol": float(dev_buy_sol or 0), "fee_hook": info.get("fee_hook"),
+           "pair": b["opts"].quote.symbol, "quote_mint": b["opts"].quote.mint,
+           "creator": b["opts"].creator or w["pubkey"], "options": b["opts"].public()}
+    if sending:
+        row["sending"] = True
+    return row
 
 
 def launch(variant: dict, wallet_id: int, uri: str, dev_buy_sol: float = 0.0,
@@ -377,6 +413,7 @@ def launch(variant: dict, wallet_id: int, uri: str, dev_buy_sol: float = 0.0,
     mint_kp = grind.pop() if use_vanity else None
     vanity = mint_kp is not None
     mint_kp = mint_kp or Keypair()
+    sending = False
     try:
         res = build_and_simulate(variant, w["pubkey"], mint_kp, uri, dev_buy_sol, priority_sol, cu_limit, opts=opts)
         info, v, b = res["info"], res["v"], res["build"]
@@ -389,9 +426,15 @@ def launch(variant: dict, wallet_id: int, uri: str, dev_buy_sol: float = 0.0,
         tx, _ = T.build(w["pubkey"], mint_kp, v["name"], v["ticker"], uri, check_dev_buy(dev_buy_sol, b["opts"].quote),
                         priority_sol, b["cu_limit"], user_kp=user_kp, opts=b["opts"], probe=b["probe"],
                         extra_atas=b["extra_atas"])
+        # Written down BEFORE the bytes leave: if this program is closed while it waits, the wallet
+        # still counts as used and the mint stays out of the pool. No record, no send.
+        sending = True
+        record(result_row(w, wallet_id, mint_kp, vanity, v, uri, dev_buy_sol, info, b,
+                          ok=False, sig=tx.signature, e=T.unconfirmed(tx.signature, STOPPED), sending=True))
         ok, sig, e = T.send_and_confirm(tx)
     except Exception:
-        if vanity:  # an unused vanity mint goes back to the pool unless the create actually landed
+        # an unused vanity mint goes back to the pool unless it was handed to the send (it may land)
+        if vanity and not sending:
             try:
                 st = T.rpc.call("getAccountInfo", [str(mint_kp.pubkey()), {"encoding": "base64"}])
                 if not (st or {}).get("value"):
@@ -399,15 +442,10 @@ def launch(variant: dict, wallet_id: int, uri: str, dev_buy_sol: float = 0.0,
             except Exception:  # noqa: BLE001
                 pass
         raise
-    mint = str(mint_kp.pubkey())
-    row = {"t": time.time(), "event": "launch", "ok": ok, "sig": sig, "error": e, "unconfirmed": T.is_unconfirmed(e), "wallet": w["pubkey"],
-           "wallet_id": wallet_id, "mint": mint, "vanity": vanity, "name": v["name"], "ticker": v["ticker"],
-           "uri": uri, "dev_buy_sol": float(dev_buy_sol or 0), "fee_hook": info.get("fee_hook"),
-           "pair": b["opts"].quote.symbol, "quote_mint": b["opts"].quote.mint,
-           "creator": b["opts"].creator or w["pubkey"], "options": b["opts"].public()}
+    row = result_row(w, wallet_id, mint_kp, vanity, v, uri, dev_buy_sol, info, b, ok=ok, sig=sig, e=e)
     record(row)
     if vanity and mint_is_unused(ok, e):
         grind.push_back(mint_kp)
     if ok and on_success is not None:
         on_success(user_kp, row)  # e.g. the optional autosell; the keypair stays inside this process
-    return {**row, "pump_url": f"https://pump.fun/coin/{mint}", "solscan": f"https://solscan.io/tx/{sig}"}
+    return {**row, "pump_url": f"https://pump.fun/coin/{row['mint']}", "solscan": f"https://solscan.io/tx/{sig}"}
