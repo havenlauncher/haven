@@ -279,6 +279,12 @@ def test_close_empty_only_touches_empty_accounts(mods):
     assert [bytes(i.data) for i in ixs] == [bytes([9]), bytes([26, 4]), bytes([9])]
     assert [str(a.pubkey) for a in ixs[0].accounts] == [held[0]["account"], owner, owner]
     assert ops.close_empty_plan(owner, [_tok(amount=1)]) == []
+    # somebody else may close it, or it has a confidential balance: left out (it would fail the whole tx)
+    other = {**_tok(), "close_authority": new_mint()}
+    conf = {**_tok(prog=TOKEN22), "extensions": ["confidentialTransferAccount"]}
+    mine = {**_tok(), "close_authority": owner}
+    steps = ops.close_empty_plan(owner, [other, conf, mine])
+    assert len(steps) == 1 and steps[0][2]["closed"] == [mine["account"]]
     assert len(ops.close_empty_plan(owner, [_tok() for _ in range(ops.CLOSE_PER_TX + 1)])) == 2
 
 

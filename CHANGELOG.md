@@ -2,6 +2,13 @@
 
 Newest first. Dates are Pacific time.
 
+## 2026-12-02
+
+- Closing empty token accounts skips accounts that somebody else has the right to close and Token-2022
+  accounts with a confidential balance. Either one used to make the whole close transaction fail.
+- The wallet list counts only the accounts that close-empty will actually close, so the reclaimable rent
+  it shows no longer includes frozen accounts.
+
 ## 2026-12-01
 
 - A launch is written to the log before it is sent, and the result replaces that line. Closing the

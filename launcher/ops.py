@@ -117,7 +117,8 @@ def token_accounts(owner: str) -> list[dict]:
             out.append({"account": it["pubkey"], "mint": info["mint"], "amount": int(amt["amount"]),
                         "decimals": amt["decimals"], "ui": float(amt.get("uiAmountString") or 0), "program": prog,
                         "rent": it["account"]["lamports"], "state": info.get("state"),
-                        "is_native": bool(info.get("isNative")), "extensions": ext, "withheld": withheld})
+                        "is_native": bool(info.get("isNative")), "extensions": ext, "withheld": withheld,
+                        "close_authority": info.get("closeAuthority")})
     return out
 
 
@@ -130,8 +131,9 @@ def balances(with_fees: bool = False) -> list[dict]:
     for r, acc in zip(rows, sols):
         r["sol"] = (acc["lamports"] if acc else 0) / 1e9
         r["tokens"] = token_accounts(r["pubkey"])
-        r["empty_accounts"] = sum(1 for t in r["tokens"] if t["amount"] == 0)
-        r["reclaimable_rent_sol"] = sum(t["rent"] for t in r["tokens"] if t["amount"] == 0) / 1e9
+        empty = [t for t in r["tokens"] if closable(t, r["pubkey"])]
+        r["empty_accounts"] = len(empty)
+        r["reclaimable_rent_sol"] = sum(t["rent"] for t in empty) / 1e9
         r["launched_here"] = done.get(r["pubkey"], {}).get("mint")
         if with_fees:
             st = F.status(T.rpc, r["pubkey"], mints=[r["launched_here"]] if r["launched_here"] else [])
@@ -140,11 +142,22 @@ def balances(with_fees: bool = False) -> list[dict]:
 
 
 # ---- close empty token accounts ----------------------------------------------------------------------
+def closable(t: dict, owner: str) -> bool:
+    """An account its owner can close now: balance 0, not frozen, nobody else holds the right to close
+    it, and (Token-2022) no confidential balance. Withheld transfer fees are harvested first."""
+    if t["amount"] != 0 or t.get("state") == "frozen":
+        return False
+    if t.get("close_authority") not in (None, "", owner):
+        return False
+    return "confidentialTransferAccount" not in (t.get("extensions") or [])
+
+
 def close_empty_plan(owner: str, tokens: list[dict] | None = None) -> list[tuple[list[Instruction], list[str], dict]]:
     """One (ixs, labels, detail) per transaction. Rent goes back to the owner. Accounts that hold
-    tokens are never touched; frozen accounts are skipped."""
+    tokens are never touched; frozen accounts, accounts somebody else may close and accounts with a
+    confidential balance are skipped (any one of them would make the whole transaction fail)."""
     tokens = token_accounts(owner) if tokens is None else tokens
-    empty = [t for t in tokens if t["amount"] == 0 and t.get("state") != "frozen"]
+    empty = [t for t in tokens if closable(t, owner)]
     out = []
     for i in range(0, len(empty), CLOSE_PER_TX):
         chunk = empty[i:i + CLOSE_PER_TX]

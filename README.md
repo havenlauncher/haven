@@ -23,8 +23,8 @@ you exactly what it will do, simulates it, and sends it only when you explicitly
 
 > Status: early. Read the [disclaimer](#disclaimer) and run a dry run before anything else.
 
-> Rather not install anything? A browser version of Haven is coming to
-> [havenlauncher.app](https://havenlauncher.app): your own wallet signs, nothing to download.
+> Rather not install anything? The browser version of Haven is live at
+> [havenlauncher.app/launch](https://havenlauncher.app/launch): your own wallet signs, nothing to download.
 
 ## What it does not do
 
